@@ -1,0 +1,364 @@
+// use prisma-8
+
+enum Language {
+  EN
+  AM
+  AO
+}
+
+enum TripStatus {
+  Announced
+  Boarding
+  Approved
+  Departed
+  Arrived
+  Delayed
+  Rejected
+  Cancelled
+}
+
+enum BookingChannel {
+  Web
+  Mobile
+  USSD
+  WalkIn
+}
+
+enum ReservationStatus {
+  Locked
+  Confirmed
+  Cancelled
+  Expired
+}
+
+enum PaymentMethod {
+  MobileMoney
+  OperatorCash
+}
+
+enum PaymentStatus {
+  Paid
+  Pending
+  RefundPending
+  Refunded
+}
+
+enum ApprovalDecision {
+  Approved
+  Rejected
+}
+
+// ============================================================================
+// Independent User Tables (One per Frontend)
+// ============================================================================
+
+model Passenger {
+  id             String             @id @onCreate(uuid())
+  name           String
+  phone          String             @unique
+  passwordHash   String
+  preferredLang  Language           @default(EN)
+  failedAttempts Int                @default(0)
+  lockedUntil    DateTime?
+  isActive       Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  updatedAt      temporal.UpdatedAt
+
+  reservations   Reservation[]
+  tripRequests   TripRequest[]
+}
+
+model Driver {
+  id                     String             @id @onCreate(uuid())
+  name                   String
+  phone                  String             @unique
+  passwordHash           String
+  preferredLang          Language           @default(EN)
+  failedAttempts         Int                @default(0)
+  lockedUntil            DateTime?
+  isActive               Boolean            @default(true)
+  nationalId             String             @unique
+  licenseNo              String             @unique
+  licenseExpiry          DateTime
+  registeredByOperatorId String
+  registeredByOperator   StationOperator    @relation(fields: [registeredByOperatorId], references: [id])
+  createdAt              DateTime           @default(now())
+  updatedAt              temporal.UpdatedAt
+
+  vehicles               Vehicle[]
+  trips                  Trip[]
+  settlements            DriverSettlement[]
+}
+
+model StationOperator {
+  id                    String             @id @onCreate(uuid())
+  name                  String
+  phone                 String             @unique
+  email                 String             @unique
+  passwordHash          String
+  preferredLang         Language           @default(EN)
+  failedAttempts        Int                @default(0)
+  lockedUntil           DateTime?
+  isActive              Boolean            @default(true)
+  assignedStationId     String
+  assignedStation       Station            @relation(fields: [assignedStationId], references: [id])
+  registeredByManagerId String
+  registeredByManager   StationManager     @relation(fields: [registeredByManagerId], references: [id])
+  createdAt             DateTime           @default(now())
+  updatedAt             temporal.UpdatedAt
+
+  registeredDrivers     Driver[]
+  approvals             Approval[]
+  walkInPayments        Payment[]
+  driverSettlements     DriverSettlement[]
+}
+
+model StationManager {
+  id                   String             @id @onCreate(uuid())
+  name                 String
+  phone                String             @unique
+  email                String             @unique
+  passwordHash         String
+  preferredLang        Language           @default(EN)
+  failedAttempts       Int                @default(0)
+  lockedUntil          DateTime?
+  isActive             Boolean            @default(true)
+  stationId            String
+  station              Station            @relation(fields: [stationId], references: [id])
+  registeredByRegionalId String
+  registeredByRegional RegionalManager    @relation(fields: [registeredByRegionalId], references: [id])
+  createdAt            DateTime           @default(now())
+  updatedAt            temporal.UpdatedAt
+
+  registeredOperators  StationOperator[]
+}
+
+model RegionalManager {
+  id                   String             @id @onCreate(uuid())
+  name                 String
+  phone                String             @unique
+  email                String             @unique
+  passwordHash         String
+  preferredLang        Language           @default(EN)
+  failedAttempts       Int                @default(0)
+  lockedUntil          DateTime?
+  isActive             Boolean            @default(true)
+  regionId             String
+  region               Region             @relation(fields: [regionId], references: [id])
+  registeredByFedId    String?
+  registeredByFed      FederalManager?    @relation(fields: [registeredByFedId], references: [id])
+  registeredByDevId    String?
+  registeredByDev      Developer?         @relation(fields: [registeredByDevId], references: [id])
+  createdAt            DateTime           @default(now())
+  updatedAt            temporal.UpdatedAt
+
+  registeredStationManagers StationManager[]
+}
+
+model FederalManager {
+  id                   String             @id @onCreate(uuid())
+  name                 String
+  phone                String             @unique
+  email                String             @unique
+  passwordHash         String
+  preferredLang        Language           @default(EN)
+  failedAttempts       Int                @default(0)
+  lockedUntil          DateTime?
+  isActive             Boolean            @default(true)
+  registeredByDevId    String
+  registeredByDev      Developer          @relation(fields: [registeredByDevId], references: [id])
+  createdAt            DateTime           @default(now())
+  updatedAt            temporal.UpdatedAt
+
+  registeredRegionalManagers RegionalManager[]
+  managedRoutes              Route[]
+}
+
+model Developer {
+  id             String             @id @onCreate(uuid())
+  name           String
+  phone          String             @unique
+  email          String             @unique
+  passwordHash   String
+  preferredLang  Language           @default(EN)
+  failedAttempts Int                @default(0)
+  lockedUntil    DateTime?
+  isActive       Boolean            @default(true)
+  readOnlyAccess Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  updatedAt      temporal.UpdatedAt
+
+  registeredFederalManagers  FederalManager[]
+  registeredRegionalManagers RegionalManager[]
+}
+
+// ============================================================================
+// Domain Tables (Infrastructure, Trips, Reservations, Payments, Audit)
+// ============================================================================
+
+model Region {
+  id               String            @id @onCreate(uuid())
+  name             String            @unique
+  code             String            @unique
+  createdAt        DateTime          @default(now())
+  updatedAt        temporal.UpdatedAt
+
+  stations         Station[]
+  regionalManagers RegionalManager[]
+}
+
+model Station {
+  id                String            @id @onCreate(uuid())
+  name              String
+  city              String
+  regionId          String
+  region            Region            @relation(fields: [regionId], references: [id])
+  isActive          Boolean           @default(true)
+  createdAt         DateTime          @default(now())
+  updatedAt         temporal.UpdatedAt
+
+  stationManagers   StationManager[]
+  operators         StationOperator[]
+  originRoutes      Route[]           @relation("OriginStation")
+  destinationRoutes Route[]           @relation("DestinationStation")
+  trips             Trip[]
+}
+
+model Route {
+  id                   String             @id @onCreate(uuid())
+  originStationId      String
+  originStation        Station            @relation("OriginStation", fields: [originStationId], references: [id])
+  destinationStationId String
+  destinationStation   Station            @relation("DestinationStation", fields: [destinationStationId], references: [id])
+  officialFare         Decimal
+  distanceKm           Int?
+  isActive             Boolean            @default(true)
+  updatedByFederalId   String?
+  updatedByFederal     FederalManager?    @relation(fields: [updatedByFederalId], references: [id])
+  createdAt            DateTime           @default(now())
+  updatedAt            temporal.UpdatedAt
+
+  trips                Trip[]
+  tripRequests         TripRequest[]
+
+  @@unique([originStationId, destinationStationId])
+}
+
+model Vehicle {
+  id           String             @id @onCreate(uuid())
+  plateNo      String             @unique
+  seatCapacity Int
+  permitExpiry DateTime
+  driverId     String
+  driver       Driver             @relation(fields: [driverId], references: [id])
+  createdAt    DateTime           @default(now())
+  updatedAt    temporal.UpdatedAt
+
+  trips        Trip[]
+}
+
+model Trip {
+  id                String             @id @onCreate(uuid())
+  routeId           String
+  route             Route              @relation(fields: [routeId], references: [id])
+  stationId         String
+  station           Station            @relation(fields: [stationId], references: [id])
+  driverId          String
+  driver            Driver             @relation(fields: [driverId], references: [id])
+  vehicleId         String
+  vehicle           Vehicle            @relation(fields: [vehicleId], references: [id])
+  plannedDeparture  DateTime
+  actualDeparture   DateTime?
+  status            TripStatus         @default(Announced)
+  isFlagged         Boolean            @default(false)
+  delayOrCancelNote String?
+  createdAt         DateTime           @default(now())
+  updatedAt         temporal.UpdatedAt
+
+  reservations      Reservation[]
+  approval          Approval?
+  settlements       DriverSettlement[]
+}
+
+model TripRequest {
+  id             String         @id @onCreate(uuid())
+  passengerId    String
+  passenger      Passenger      @relation(fields: [passengerId], references: [id])
+  routeId        String
+  route          Route          @relation(fields: [routeId], references: [id])
+  requestedDate  DateTime
+  seatsRequested Int            @default(1)
+  channel        BookingChannel
+  createdAt      DateTime       @default(now())
+}
+
+model Reservation {
+  id          String            @id @onCreate(uuid())
+  tripId      String
+  trip        Trip              @relation(fields: [tripId], references: [id])
+  passengerId String?
+  passenger   Passenger?        @relation(fields: [passengerId], references: [id])
+  walkInName  String?
+  walkInPhone String?
+  seatNo      Int
+  bookingCode String            @unique
+  channel     BookingChannel
+  status      ReservationStatus @default(Locked)
+  lockedUntil DateTime?
+  createdAt   DateTime          @default(now())
+  updatedAt   temporal.UpdatedAt
+
+  payment     Payment?
+}
+
+model Payment {
+  id                    String           @id @onCreate(uuid())
+  reservationId         String           @unique
+  reservation           Reservation      @relation(fields: [reservationId], references: [id])
+  amount                Decimal
+  method                PaymentMethod
+  status                PaymentStatus    @default(Pending)
+  txRef                 String?          @unique
+  collectedByOperatorId String?
+  collectedByOperator   StationOperator? @relation(fields: [collectedByOperatorId], references: [id])
+  createdAt             DateTime         @default(now())
+  updatedAt             temporal.UpdatedAt
+}
+
+model DriverSettlement {
+  id         String          @id @onCreate(uuid())
+  tripId     String
+  trip       Trip            @relation(fields: [tripId], references: [id])
+  driverId   String
+  driver     Driver          @relation(fields: [driverId], references: [id])
+  operatorId String
+  operator   StationOperator @relation(fields: [operatorId], references: [id])
+  amount     Decimal
+  settledAt  DateTime        @default(now())
+}
+
+model Approval {
+  id               String           @id @onCreate(uuid())
+  tripId           String           @unique
+  trip             Trip             @relation(fields: [tripId], references: [id])
+  operatorId       String
+  operator         StationOperator  @relation(fields: [operatorId], references: [id])
+  approvalCode     String           @unique
+  capabilityPassed Boolean
+  decision         ApprovalDecision
+  reason           String?
+  decidedAt        DateTime         @default(now())
+}
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  entityType String
+  entityId   String
+  action     String
+  oldValue   Json?
+  newValue   Json?
+  actorId    String
+  actorRole  String
+  channel    String
+  createdAt  DateTime @default(now())
+}

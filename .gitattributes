@@ -1,0 +1,6 @@
+src/generated/prisma/contract.json linguist-generated
+src/generated/prisma/contract.d.ts linguist-generated
+src/generated/prisma/ops.json linguist-generated
+src/generated/prisma/migration.json linguist-generated
+migrations/snapshots/**/contract.json linguist-generated
+migrations/snapshots/**/contract.d.ts linguist-generated
