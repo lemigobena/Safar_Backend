@@ -1,0 +1,64 @@
+import type { RequestHandler } from 'express';
+import { Errors, sendSuccess } from '../../utils/response.js';
+import type { LoginInput, UpdateLanguageInput } from './auth.schema.js';
+import {
+  getAuthenticatedDriverProfile,
+  getAuthenticatedPassengerProfile,
+  loginByRole,
+  loginDriver,
+  updateAuthenticatedLanguage,
+} from './auth.service.js';
+
+export const loginHandler: RequestHandler = async (req, res) => {
+  const input = (req.validated?.body ?? req.body) as LoginInput;
+  const result = await loginByRole(input);
+  sendSuccess(res, result, 200);
+};
+
+export const driverLoginHandler: RequestHandler = async (req, res) => {
+  const input = (req.validated?.body ?? req.body) as LoginInput;
+  const result = await loginDriver(input);
+  sendSuccess(res, result, 200);
+};
+
+export const meHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+
+  if (req.user.role === 'DRIVER') {
+    const profile = await getAuthenticatedDriverProfile(req.user.id);
+    sendSuccess(res, { role: req.user.role, user: profile }, 200);
+    return;
+  }
+
+  if (req.user.role === 'PASSENGER') {
+    const profile = await getAuthenticatedPassengerProfile(req.user.id);
+    sendSuccess(res, { role: req.user.role, user: profile }, 200);
+    return;
+  }
+
+  sendSuccess(
+    res,
+    {
+      role: req.user.role,
+      user: {
+        id: req.user.id,
+        name: req.user.name,
+        phone: req.user.phone,
+        preferredLang: req.user.preferredLang,
+      },
+    },
+    200,
+  );
+};
+
+export const updateLanguageHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+
+  const input = (req.validated?.body ?? req.body) as UpdateLanguageInput;
+  const updated = await updateAuthenticatedLanguage(req.user.id, req.user.role, input);
+  sendSuccess(res, updated, 200);
+};
