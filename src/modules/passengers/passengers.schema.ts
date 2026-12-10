@@ -1,0 +1,54 @@
+import { z } from 'zod';
+import { ethiopianPhoneSchema } from '../auth/auth.schema.js';
+
+export const languageSchema = z.enum(['EN', 'AM', 'AO']);
+
+export const registerPassengerSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, 'Name must be at least 2 characters')
+      .max(120, 'Name must be at most 120 characters'),
+    phone: ethiopianPhoneSchema,
+    password: z
+      .string()
+      .min(8, 'Password must be at least 8 characters')
+      .max(128, 'Password must be at most 128 characters'),
+    preferredLang: languageSchema.optional().default('EN'),
+    channel: z.enum(['Mobile', 'Web']).optional().default('Mobile'),
+  })
+  .strict();
+
+export const passengerTripsQuerySchema = z
+  .object({
+    origin: z.string().trim().min(1).max(120).optional(),
+    destination: z.string().trim().min(1).max(120).optional(),
+    date: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be formatted as YYYY-MM-DD')
+      .optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+  })
+  .strict();
+
+export const updatePassengerProfileSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, 'Name must be at least 2 characters')
+      .max(120, 'Name must be at most 120 characters')
+      .optional(),
+    preferredLang: languageSchema.optional(),
+  })
+  .strict()
+  .refine((data) => data.name !== undefined || data.preferredLang !== undefined, {
+    message: 'Provide at least one field to update (name or preferredLang)',
+  });
+
+export type RegisterPassengerInput = z.infer<typeof registerPassengerSchema>;
+export type PassengerTripsQuery = z.infer<typeof passengerTripsQuerySchema>;
+export type UpdatePassengerProfileInput = z.infer<typeof updatePassengerProfileSchema>;
