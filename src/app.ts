@@ -6,6 +6,7 @@ import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middlewares/error.middleware.js';
 import authRoutes from './modules/auth/auth.routes.js';
 import driversRoutes from './modules/drivers/drivers.routes.js';
+import tripsRoutes from './modules/trips/trips.routes.js';
 import vehiclesRoutes from './modules/vehicles/vehicles.routes.js';
 import { sendSuccess } from './utils/response.js';
 
@@ -42,6 +43,7 @@ export function createApp() {
 
   app.use('/api/auth', authRoutes);
   app.use('/api/drivers', driversRoutes);
+  app.use('/api/trips', tripsRoutes);
   app.use('/api/vehicles', vehiclesRoutes);
 
   app.use(notFoundHandler);
