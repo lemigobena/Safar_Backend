@@ -1,6 +1,9 @@
 import { app } from './app.js';
 import { db } from './config/db.js';
 import { env } from './config/env.js';
+import { startSeatLockJob, stopSeatLockJob } from './jobs/seatLock.job.js';
+
+startSeatLockJob();
 
 const server = app.listen(env.PORT, () => {
   console.log(`Safar Backend running on http://localhost:${env.PORT} (${env.NODE_ENV})`);
@@ -8,6 +11,7 @@ const server = app.listen(env.PORT, () => {
 
 async function shutdown(signal: string): Promise<void> {
   console.log(`Received ${signal}, shutting down gracefully...`);
+  stopSeatLockJob();
   server.close(async () => {
     try {
       await db.close();
