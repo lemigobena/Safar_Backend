@@ -1,7 +1,12 @@
+import { formatDriverTripAlertSms, sendSms } from '../../adapters/ussdSms.adapter.js';
 import { db } from '../../config/db.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
-import type { AnnounceTripInput, DriverTripsQueryInput } from './trips.schema.js';
+import type {
+  AnnounceTripInput,
+  DriverTripsQueryInput,
+  ReportDelayCancelInput,
+} from './trips.schema.js';
 
 export interface DriverTripSummaryView {
   id: string;
@@ -252,5 +257,242 @@ export async function announceDriverTrip(driverId: string, input: AnnounceTripIn
     approvalDecision: null,
     approvalReason: null,
     channelSync: ['Web', 'Mobile', 'USSD'] as const,
+  };
+}
+
+export interface ManifestPassengerItem {
+  reservationId: string;
+  seatNo: number;
+  passengerName: string;
+  bookingCode: string;
+  channel: 'Web' | 'Mobile' | 'USSD' | 'WalkIn';
+  status: 'Confirmed' | 'Locked';
+  lockedUntil: string | null;
+}
+
+export async function getDriverTripManifest(driverId: string, tripId: string) {
+  const now = Date.now();
+
+  const trip = await db.orm.public.Trip.where({ id: tripId })
+    .include('route', (r) => r.include('originStation').include('destinationStation'))
+    .include('station')
+    .include('vehicle')
+    .include('approval')
+    .include('reservations', (res) => res.include('passenger'))
+    .first();
+
+  if (!trip) {
+    throw Errors.notFound('TRIP_NOT_FOUND', 'Trip not found');
+  }
+
+  if (trip.driverId !== driverId) {
+    throw Errors.forbidden(
+      'TRIP_FORBIDDEN',
+      'Drivers can only view manifests for their own trips',
+    );
+  }
+
+  const route = trip.route;
+  const vehicle = trip.vehicle;
+  const station = trip.station;
+  if (!route || !vehicle || !station || !route.originStation || !route.destinationStation) {
+    throw Errors.notFound('TRIP_RELATIONS_MISSING', 'Trip route or vehicle profile missing');
+  }
+
+  const manifest: ManifestPassengerItem[] = [];
+  for (const res of trip.reservations) {
+    const isConfirmed = res.status === 'Confirmed';
+    const isValidLock =
+      res.status === 'Locked' &&
+      res.lockedUntil !== null &&
+      res.lockedUntil.getTime() > now;
+
+    if (!isConfirmed && !isValidLock) continue;
+
+    // Deliberately omit passenger phone & payment credentials per SRS 3.5 #4.
+    manifest.push({
+      reservationId: res.id,
+      seatNo: res.seatNo,
+      passengerName: res.passenger?.name ?? res.walkInName ?? 'Passenger',
+      bookingCode: res.bookingCode,
+      channel: res.channel,
+      status: isConfirmed ? 'Confirmed' : 'Locked',
+      lockedUntil: isValidLock && res.lockedUntil ? res.lockedUntil.toISOString() : null,
+    });
+  }
+
+  manifest.sort((a, b) => a.seatNo - b.seatNo);
+
+  const confirmedCount = manifest.filter((m) => m.status === 'Confirmed').length;
+  const lockedCount = manifest.filter((m) => m.status === 'Locked').length;
+
+  return {
+    trip: {
+      id: trip.id,
+      origin: route.originStation.city,
+      originStationName: route.originStation.name,
+      destination: route.destinationStation.city,
+      destinationStationName: route.destinationStation.name,
+      stationName: station.name,
+      plateNo: vehicle.plateNo,
+      plannedDeparture: trip.plannedDeparture.toISOString(),
+      status: trip.status,
+      isFlagged: trip.isFlagged,
+      delayOrCancelNote: trip.delayOrCancelNote,
+      officialFareEtb: decimalToNumber(route.officialFare),
+      capacity: vehicle.seatCapacity,
+      confirmedSeats: confirmedCount,
+      lockedSeats: lockedCount,
+      availableSeats: Math.max(0, vehicle.seatCapacity - confirmedCount - lockedCount),
+      approvalCode: trip.approval?.approvalCode ?? null,
+      approvalDecision: trip.approval?.decision ?? null,
+      approvalReason: trip.approval?.reason ?? null,
+    },
+    manifest,
+  };
+}
+
+const NON_MUTABLE_TRIP_STATUSES = new Set(['Arrived', 'Cancelled', 'Departed']);
+
+export async function reportDriverTripDelayOrCancel(
+  driverId: string,
+  tripId: string,
+  input: ReportDelayCancelInput,
+) {
+  const now = new Date();
+
+  const trip = await db.orm.public.Trip.where({ id: tripId })
+    .include('route', (r) => r.include('originStation').include('destinationStation'))
+    .include('reservations', (res) => res.include('passenger').include('payment'))
+    .first();
+
+  if (!trip) {
+    throw Errors.notFound('TRIP_NOT_FOUND', 'Trip not found');
+  }
+
+  if (trip.driverId !== driverId) {
+    throw Errors.forbidden(
+      'TRIP_FORBIDDEN',
+      'Drivers can only report delays or cancellations on their own trips',
+    );
+  }
+
+  if (NON_MUTABLE_TRIP_STATUSES.has(trip.status)) {
+    throw Errors.conflict(
+      'INVALID_TRIP_STATE',
+      `Cannot mark trip as ${input.status} when current status is ${trip.status}`,
+      { currentStatus: trip.status },
+    );
+  }
+
+  const note =
+    input.status === 'Delayed'
+      ? `Delayed +${input.delayMinutes}m: ${input.reason}`
+      : `Cancelled: ${input.reason}`;
+
+  const estimatedDeparture =
+    input.status === 'Delayed' && input.delayMinutes !== undefined
+      ? new Date(trip.plannedDeparture.getTime() + input.delayMinutes * 60_000).toISOString()
+      : null;
+
+  let refundsInitiated = 0;
+
+  await db.transaction(async (tx) => {
+    await tx.orm.public.Trip.where({ id: trip.id }).update({
+      status: input.status,
+      delayOrCancelNote: note,
+      updatedAt: now,
+    });
+
+    if (input.status === 'Cancelled') {
+      for (const res of trip.reservations) {
+        if (res.status === 'Confirmed' && res.payment && res.payment.status === 'Paid') {
+          await tx.orm.public.Payment.where({ id: res.payment.id }).update({
+            status: 'RefundPending',
+            updatedAt: now,
+          });
+          refundsInitiated += 1;
+
+          await logAudit(
+            {
+              entityType: 'Payment',
+              entityId: res.payment.id,
+              action: 'PAYMENT_REFUND_INITIATED',
+              oldValue: { status: 'Paid' },
+              newValue: { status: 'RefundPending', reason: input.reason },
+              actorId: driverId,
+              actorRole: 'DRIVER',
+              channel: input.channel,
+            },
+            tx,
+          );
+        }
+      }
+    }
+
+    await logAudit(
+      {
+        entityType: 'Trip',
+        entityId: trip.id,
+        action: input.status === 'Delayed' ? 'TRIP_DELAY_REPORTED' : 'TRIP_CANCELLED',
+        oldValue: {
+          status: trip.status,
+          delayOrCancelNote: trip.delayOrCancelNote,
+        },
+        newValue: {
+          status: input.status,
+          delayOrCancelNote: note,
+          delayMinutes: input.delayMinutes ?? null,
+          refundsInitiated,
+        },
+        actorId: driverId,
+        actorRole: 'DRIVER',
+        channel: input.channel,
+      },
+      tx,
+    );
+  });
+
+  const origin = trip.route?.originStation?.city ?? 'Origin';
+  const destination = trip.route?.destinationStation?.city ?? 'Destination';
+
+  let notificationsSent = 0;
+  for (const res of trip.reservations) {
+    if (res.status !== 'Confirmed') continue;
+    const recipientPhone = res.passenger?.phone ?? res.walkInPhone;
+    if (!recipientPhone) continue;
+
+    const lang = res.passenger?.preferredLang ?? 'EN';
+    const message = formatDriverTripAlertSms({
+      lang,
+      event: input.status === 'Delayed' ? 'DELAYED' : 'CANCELLED',
+      origin,
+      destination,
+      plannedDeparture: trip.plannedDeparture,
+      ...(input.delayMinutes !== undefined ? { delayMinutes: input.delayMinutes } : {}),
+      reason: input.reason,
+      bookingCode: res.bookingCode,
+    });
+
+    await sendSms({
+      to: recipientPhone,
+      message,
+      lang,
+      metadata: {
+        tripId: trip.id,
+        reservationId: res.id,
+        event: input.status,
+      },
+    });
+    notificationsSent += 1;
+  }
+
+  return {
+    tripId: trip.id,
+    status: input.status,
+    delayOrCancelNote: note,
+    estimatedDeparture,
+    notificationsSent,
+    refundsInitiated,
   };
 }
