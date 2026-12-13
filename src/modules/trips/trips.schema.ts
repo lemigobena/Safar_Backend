@@ -1,0 +1,60 @@
+import { z } from 'zod';
+
+export const tripStatusEnum = z.enum([
+  'Announced',
+  'Boarding',
+  'Approved',
+  'Departed',
+  'Arrived',
+  'Delayed',
+  'Rejected',
+  'Cancelled',
+]);
+
+export const tripIdParamsSchema = z.object({
+  id: z.string().uuid('Trip ID must be a valid UUID'),
+});
+
+export const driverTripsQuerySchema = z.object({
+  status: tripStatusEnum.optional(),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be in YYYY-MM-DD format')
+    .optional(),
+});
+
+export const announceTripSchema = z
+  .object({
+    routeId: z.string().uuid('routeId must be a valid UUID'),
+    vehicleId: z.string().uuid('vehicleId must be a valid UUID'),
+    stationId: z.string().uuid('stationId must be a valid UUID').optional(),
+    plannedDeparture: z.string().datetime({
+      offset: true,
+      message: 'plannedDeparture must be a valid ISO-8601 datetime with timezone',
+    }),
+    offeredSeats: z.coerce.number().int().positive('offeredSeats must be >= 1').optional(),
+    channel: z.enum(['Mobile', 'USSD']).optional().default('Mobile'),
+  })
+  .strict();
+
+export const reportDelayCancelSchema = z
+  .object({
+    status: z.enum(['Delayed', 'Cancelled']),
+    reason: z.string().trim().min(2, 'Reason is required').max(300),
+    delayMinutes: z.coerce.number().int().positive().max(720).optional(),
+    channel: z.enum(['Mobile', 'USSD']).optional().default('Mobile'),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.status === 'Delayed' && data.delayMinutes === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['delayMinutes'],
+        message: 'delayMinutes is required when reporting a delay',
+      });
+    }
+  });
+
+export type DriverTripsQueryInput = z.infer<typeof driverTripsQuerySchema>;
+export type AnnounceTripInput = z.infer<typeof announceTripSchema>;
+export type ReportDelayCancelInput = z.infer<typeof reportDelayCancelSchema>;
