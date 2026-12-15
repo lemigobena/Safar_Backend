@@ -4,14 +4,18 @@ import { requireRoles } from '../../middlewares/rbac.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
 import {
   getProfileHandler,
+  getTicketsHandler,
   registerHandler,
   searchTripsHandler,
   updateProfileHandler,
+  verifyTicketQrHandler,
 } from './passengers.controller.js';
 import {
+  passengerTicketsQuerySchema,
   passengerTripsQuerySchema,
   registerPassengerSchema,
   updatePassengerProfileSchema,
+  verifyTicketQrSchema,
 } from './passengers.schema.js';
 
 const router = Router();
@@ -26,6 +30,20 @@ router.patch(
   requireRoles('PASSENGER'),
   validate({ body: updatePassengerProfileSchema }),
   updateProfileHandler,
+);
+
+router.get(
+  '/tickets',
+  authenticate,
+  requireRoles('PASSENGER'),
+  validate({ query: passengerTicketsQuerySchema }),
+  getTicketsHandler,
+);
+
+router.post(
+  '/tickets/verify',
+  validate({ body: verifyTicketQrSchema }),
+  verifyTicketQrHandler,
 );
 
 export default router;

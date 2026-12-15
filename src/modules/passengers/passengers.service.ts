@@ -1,10 +1,12 @@
 import bcrypt from 'bcryptjs';
 import { db } from '../../config/db.js';
-import { signAccessToken } from '../../utils/jwt.js';
+import { signAccessToken, signQrTicket, verifyQrTicket } from '../../utils/jwt.js';
+import type { SignedQrResult } from '../../utils/jwt.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
 import { toSafePassenger } from '../auth/auth.service.js';
 import type {
+  PassengerTicketsQuery,
   PassengerTripsQuery,
   RegisterPassengerInput,
   UpdatePassengerProfileInput,
@@ -278,4 +280,163 @@ export async function updatePassengerProfile(
   });
 
   return toSafePassenger(updated);
+}
+
+export interface PassengerTicketView {
+  reservationId: string;
+  bookingCode: string;
+  tripId: string;
+  route: string;
+  origin: string;
+  destination: string;
+  plannedDeparture: string;
+  plateNo: string;
+  seatNo: number;
+  amountEtb: number;
+  status: string;
+  channel: string;
+  lockedUntil: string | null;
+  payment: {
+    id: string;
+    txRef: string | null;
+    method: string;
+    status: string;
+    amountEtb: number;
+  } | null;
+  qr: SignedQrResult | null;
+}
+
+export async function getPassengerTickets(
+  passengerId: string,
+  query: PassengerTicketsQuery,
+): Promise<PassengerTicketView[]> {
+  const reservations = await db.orm.public.Reservation.where({
+    passengerId,
+  })
+    .include('trip', (t) =>
+      t
+        .include('route', (r) =>
+          r.include('originStation').include('destinationStation'),
+        )
+        .include('vehicle'),
+    )
+    .include('payment')
+    .orderBy((r) => r.createdAt.desc())
+    .all();
+
+  const tickets: PassengerTicketView[] = [];
+
+  for (const res of reservations) {
+    if (query.status === 'confirmed' && res.status !== 'Confirmed') {
+      continue;
+    }
+
+    const trip = res.trip;
+    const route = trip?.route;
+    const origin = route?.originStation?.city ?? '';
+    const destination = route?.destinationStation?.city ?? '';
+    const officialFare = route ? decimalToNumber(route.officialFare) : 0;
+    const paymentAmount = res.payment ? decimalToNumber(res.payment.amount) : officialFare;
+
+    const qr =
+      res.status === 'Confirmed'
+        ? signQrTicket({
+            v: 1,
+            bookingCode: res.bookingCode,
+            reservationId: res.id,
+            tripId: res.tripId,
+            seatNo: res.seatNo,
+            passengerId: res.passengerId,
+            status: res.status,
+            issuedAt: res.updatedAt.toISOString(),
+          })
+        : null;
+
+    tickets.push({
+      reservationId: res.id,
+      bookingCode: res.bookingCode,
+      tripId: res.tripId,
+      route: origin && destination ? `${origin} - ${destination}` : '',
+      origin,
+      destination,
+      plannedDeparture: trip?.plannedDeparture.toISOString() ?? '',
+      plateNo: trip?.vehicle?.plateNo ?? '',
+      seatNo: res.seatNo,
+      amountEtb: paymentAmount,
+      status: res.status,
+      channel: res.channel,
+      lockedUntil: res.lockedUntil?.toISOString() ?? null,
+      payment: res.payment
+        ? {
+            id: res.payment.id,
+            txRef: res.payment.txRef,
+            method: res.payment.method,
+            status: res.payment.status,
+            amountEtb: decimalToNumber(res.payment.amount),
+          }
+        : null,
+      qr,
+    });
+  }
+
+  return tickets;
+}
+
+export async function verifyPassengerTicketQr(token: string) {
+  const verified = verifyQrTicket(token);
+  if (!verified.valid || !verified.payload) {
+    return {
+      valid: false,
+      reason: 'INVALID_OR_TAMPERED_SIGNATURE',
+      ticket: null,
+    };
+  }
+
+  const reservation = await db.orm.public.Reservation.where({
+    id: verified.payload.reservationId,
+  })
+    .include('payment')
+    .first();
+
+  if (!reservation) {
+    return {
+      valid: false,
+      reason: 'RESERVATION_NOT_FOUND',
+      ticket: null,
+    };
+  }
+
+  if (reservation.bookingCode !== verified.payload.bookingCode) {
+    return {
+      valid: false,
+      reason: 'TICKET_PAYLOAD_MISMATCH',
+      ticket: null,
+    };
+  }
+
+  if (reservation.status !== 'Confirmed') {
+    return {
+      valid: false,
+      reason: `RESERVATION_NOT_CONFIRMED_${reservation.status.toUpperCase()}`,
+      ticket: {
+        bookingCode: reservation.bookingCode,
+        status: reservation.status,
+        seatNo: reservation.seatNo,
+      },
+    };
+  }
+
+  return {
+    valid: true,
+    reason: null,
+    ticket: {
+      reservationId: reservation.id,
+      bookingCode: reservation.bookingCode,
+      tripId: reservation.tripId,
+      seatNo: reservation.seatNo,
+      status: reservation.status,
+      paymentStatus: reservation.payment?.status ?? null,
+      issuedAt: verified.payload.issuedAt,
+    },
+  };
 }

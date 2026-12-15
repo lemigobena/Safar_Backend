@@ -49,6 +49,20 @@ export const updatePassengerProfileSchema = z
     message: 'Provide at least one field to update (name or preferredLang)',
   });
 
+export const passengerTicketsQuerySchema = z
+  .object({
+    status: z.enum(['confirmed', 'all']).optional().default('confirmed'),
+  })
+  .strict();
+
+export const verifyTicketQrSchema = z
+  .object({
+    token: z.string().trim().min(10, 'QR token is required'),
+  })
+  .strict();
+
 export type RegisterPassengerInput = z.infer<typeof registerPassengerSchema>;
 export type PassengerTripsQuery = z.infer<typeof passengerTripsQuerySchema>;
 export type UpdatePassengerProfileInput = z.infer<typeof updatePassengerProfileSchema>;
+export type PassengerTicketsQuery = z.infer<typeof passengerTicketsQuerySchema>;
+export type VerifyTicketQrInput = z.infer<typeof verifyTicketQrSchema>;

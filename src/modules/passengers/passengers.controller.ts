@@ -1,15 +1,19 @@
 import type { RequestHandler } from 'express';
 import { Errors, sendSuccess } from '../../utils/response.js';
 import type {
+  PassengerTicketsQuery,
   PassengerTripsQuery,
   RegisterPassengerInput,
   UpdatePassengerProfileInput,
+  VerifyTicketQrInput,
 } from './passengers.schema.js';
 import {
   getPassengerProfile,
+  getPassengerTickets,
   registerPassenger,
   searchPassengerTrips,
   updatePassengerProfile,
+  verifyPassengerTicketQr,
 } from './passengers.service.js';
 
 export const registerHandler: RequestHandler = async (req, res) => {
@@ -39,4 +43,19 @@ export const updateProfileHandler: RequestHandler = async (req, res) => {
   const input = (req.validated?.body ?? req.body) as UpdatePassengerProfileInput;
   const profile = await updatePassengerProfile(req.user.id, input);
   sendSuccess(res, profile, 200);
+};
+
+export const getTicketsHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const query = (req.validated?.query ?? req.query) as PassengerTicketsQuery;
+  const tickets = await getPassengerTickets(req.user.id, query);
+  sendSuccess(res, tickets, 200);
+};
+
+export const verifyTicketQrHandler: RequestHandler = async (req, res) => {
+  const { token } = (req.validated?.body ?? req.body) as VerifyTicketQrInput;
+  const result = await verifyPassengerTicketQr(token);
+  sendSuccess(res, result, 200);
 };
