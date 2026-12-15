@@ -4,10 +4,11 @@
   "description": "Part of the **Safar** Intercity Transportation Coordination and Departure Management System (Group 15).",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "tsx --test tests/integration/*.test.ts",
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
+    "seed:driver": "tsx src/scripts/seed.driver.ts",
     "contract:emit": "prisma contract emit"
   },
   "repository": {
