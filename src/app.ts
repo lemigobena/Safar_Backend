@@ -9,6 +9,7 @@ import passengersRoutes from './modules/passengers/passengers.routes.js';
 import paymentsRoutes from './modules/payments/payments.routes.js';
 import reservationsRoutes from './modules/reservations/reservations.routes.js';
 import tripsRoutes from './modules/trips/trips.routes.js';
+import ussdRoutes from './modules/ussd/ussd.routes.js';
 import { sendSuccess } from './utils/response.js';
 
 export function createApp() {
@@ -63,6 +64,7 @@ export function createApp() {
   app.use('/api/trips', tripsRoutes);
   app.use('/api/reservations', reservationsRoutes);
   app.use('/api/payments', paymentsRoutes);
+  app.use('/api/ussd', ussdRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
