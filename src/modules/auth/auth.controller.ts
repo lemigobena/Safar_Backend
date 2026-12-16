@@ -1,11 +1,22 @@
 import type { RequestHandler } from 'express';
 import { Errors, sendSuccess } from '../../utils/response.js';
-import type { LoginInput } from './auth.schema.js';
-import { getAuthenticatedPassengerProfile, loginPassenger } from './auth.service.js';
+import type { DeveloperLoginInput, LoginInput } from './auth.schema.js';
+import {
+  getAuthenticatedDeveloperProfile,
+  getAuthenticatedPassengerProfile,
+  loginDeveloper,
+  loginPassenger,
+} from './auth.service.js';
 
 export const loginHandler: RequestHandler = async (req, res) => {
   const input = (req.validated?.body ?? req.body) as LoginInput;
   const result = await loginPassenger(input);
+  sendSuccess(res, result, 200);
+};
+
+export const developerLoginHandler: RequestHandler = async (req, res) => {
+  const input = (req.validated?.body ?? req.body) as DeveloperLoginInput;
+  const result = await loginDeveloper(input);
   sendSuccess(res, result, 200);
 };
 
@@ -16,6 +27,12 @@ export const meHandler: RequestHandler = async (req, res) => {
 
   if (req.user.role === 'PASSENGER') {
     const profile = await getAuthenticatedPassengerProfile(req.user.id);
+    sendSuccess(res, { role: req.user.role, user: profile }, 200);
+    return;
+  }
+
+  if (req.user.role === 'DEVELOPER') {
+    const profile = await getAuthenticatedDeveloperProfile(req.user.id);
     sendSuccess(res, { role: req.user.role, user: profile }, 200);
     return;
   }

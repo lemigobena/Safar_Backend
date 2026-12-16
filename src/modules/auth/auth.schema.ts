@@ -19,4 +19,13 @@ export const loginSchema = z
   })
   .strict();
 
+export const developerLoginSchema = z
+  .object({
+    email: z.string().trim().email('Enter a valid developer email address').toLowerCase(),
+    password: z.string().min(1, 'Password is required'),
+    channel: z.enum(['Web']).optional().default('Web'),
+  })
+  .strict();
+
 export type LoginInput = z.infer<typeof loginSchema>;
+export type DeveloperLoginInput = z.infer<typeof developerLoginSchema>;
