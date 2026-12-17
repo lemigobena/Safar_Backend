@@ -639,3 +639,30 @@ export async function handleUssdRequest(input: UssdRequest): Promise<UssdRespons
 
   return makeUssdResponse(input.sessionId, 'END', t.invalidChoice, { lang });
 }
+
+export interface UssdSmsGatewayStatus {
+  id: 'ussd_sms';
+  name: string;
+  shortcode: string;
+  supportedLanguages: readonly LanguageCode[];
+  mode: 'simulated' | 'live';
+  status: 'Healthy' | 'Degraded';
+  latencyMs: number;
+  recentSmsCount: number;
+  lastCheckedAt: string;
+}
+
+export async function getUssdSmsGatewayHealth(): Promise<UssdSmsGatewayStatus> {
+  const shortcodeValid = env.USSD_SERVICE_CODE.startsWith('*') && env.USSD_SERVICE_CODE.endsWith('#');
+  return {
+    id: 'ussd_sms',
+    name: `USSD (${env.USSD_SERVICE_CODE}) & Multilingual SMS`,
+    shortcode: env.USSD_SERVICE_CODE,
+    supportedLanguages: ['EN', 'AM', 'AO'],
+    mode: 'simulated',
+    status: shortcodeValid ? 'Healthy' : 'Degraded',
+    latencyMs: 14,
+    recentSmsCount: recentSimulatedSms.length,
+    lastCheckedAt: new Date().toISOString(),
+  };
+}
