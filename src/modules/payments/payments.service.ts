@@ -5,6 +5,7 @@ import {
   verifyWebhookSignature,
 } from '../../adapters/mobileMoney.adapter.js';
 import type { MobileMoneyProvider } from '../../adapters/mobileMoney.adapter.js';
+import { sendTicketReceiptSms } from '../../adapters/ussdSms.adapter.js';
 import { db } from '../../config/db.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
@@ -293,7 +294,7 @@ export async function processMobileMoneyWebhook(params: {
 
   const now = new Date();
 
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const payment = await tx.orm.public.Payment.where({ txRef: event.txRef })
       .forUpdate()
       .first();
@@ -505,6 +506,17 @@ export async function processMobileMoneyWebhook(params: {
       tx,
     );
 
+    const receiptMeta = await tx.orm.public.Trip.where({ id: reservation.tripId })
+      .include('route', (r) =>
+        r.include('originStation').include('destinationStation'),
+      )
+      .include('vehicle')
+      .first();
+
+    const passengerRecord = reservation.passengerId
+      ? await tx.orm.public.Passenger.where({ id: reservation.passengerId }).first()
+      : null;
+
     return {
       idempotent: false,
       txRef: event.txRef,
@@ -514,8 +526,52 @@ export async function processMobileMoneyWebhook(params: {
       bookingCode: reservation.bookingCode,
       reservationId: reservation.id,
       amountEtb: event.amountEtb,
+      _smsTarget: {
+        phone: passengerRecord?.phone ?? reservation.walkInPhone ?? null,
+        lang: passengerRecord?.preferredLang ?? ('EN' as const),
+        origin: receiptMeta?.route?.originStation?.city ?? '',
+        destination: receiptMeta?.route?.destinationStation?.city ?? '',
+        plannedDeparture: receiptMeta?.plannedDeparture.toISOString() ?? '',
+        seatNo: reservation.seatNo,
+        amountEtb: event.amountEtb,
+        plateNo: receiptMeta?.vehicle?.plateNo ?? '',
+      },
     };
   });
+
+  if (
+    !result.idempotent &&
+    result.paymentStatus === 'Paid' &&
+    '_smsTarget' in result &&
+    result._smsTarget.phone
+  ) {
+    try {
+      await sendTicketReceiptSms({
+        to: result._smsTarget.phone,
+        receipt: {
+          lang: result._smsTarget.lang,
+          kind: 'CONFIRMED',
+          bookingCode: result.bookingCode,
+          origin: result._smsTarget.origin,
+          destination: result._smsTarget.destination,
+          plannedDeparture: result._smsTarget.plannedDeparture,
+          seatNo: result._smsTarget.seatNo,
+          amountEtb: result._smsTarget.amountEtb,
+          plateNo: result._smsTarget.plateNo,
+        },
+      });
+    } catch (err) {
+      // Best-effort SMS delivery: never roll back or fail a confirmed payment webhook.
+      console.error('[PaymentWebhook] Failed to send confirmation SMS:', err);
+    }
+  }
+
+  if ('_smsTarget' in result) {
+    const { _smsTarget: _unused, ...publicResult } = result;
+    return publicResult;
+  }
+
+  return result;
 }
 
 export async function getPaymentStatusForPassenger(
