@@ -3,14 +3,18 @@ import { authenticate } from '../../middlewares/auth.middleware.js';
 import { requireRoles } from '../../middlewares/rbac.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
 import {
+  createTripRequestHandler,
   getProfileHandler,
   getTicketsHandler,
+  listRoutesHandler,
+  listTripRequestsHandler,
   registerHandler,
   searchTripsHandler,
   updateProfileHandler,
   verifyTicketQrHandler,
 } from './passengers.controller.js';
 import {
+  createTripRequestSchema,
   passengerTicketsQuerySchema,
   passengerTripsQuerySchema,
   registerPassengerSchema,
@@ -21,7 +25,22 @@ import {
 const router = Router();
 
 router.post('/register', validate({ body: registerPassengerSchema }), registerHandler);
+router.get('/routes', listRoutesHandler);
 router.get('/trips', validate({ query: passengerTripsQuerySchema }), searchTripsHandler);
+
+router.post(
+  '/trip-requests',
+  authenticate,
+  requireRoles('PASSENGER'),
+  validate({ body: createTripRequestSchema }),
+  createTripRequestHandler,
+);
+router.get(
+  '/trip-requests',
+  authenticate,
+  requireRoles('PASSENGER'),
+  listTripRequestsHandler,
+);
 
 router.get('/profile', authenticate, requireRoles('PASSENGER'), getProfileHandler);
 router.patch(

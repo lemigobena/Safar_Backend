@@ -6,6 +6,7 @@ import { decimalToNumber, Errors } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
 import { toSafePassenger } from '../auth/auth.service.js';
 import type {
+  CreateTripRequestInput,
   PassengerTicketsQuery,
   PassengerTripsQuery,
   RegisterPassengerInput,
@@ -439,4 +440,139 @@ export async function verifyPassengerTicketQr(token: string) {
       issuedAt: verified.payload.issuedAt,
     },
   };
+}
+
+export async function listActivePassengerRoutes() {
+  const routes = await db.orm.public.Route.where({ isActive: true })
+    .include('originStation')
+    .include('destinationStation')
+    .all();
+
+  return routes
+    .map((route) => ({
+      id: route.id,
+      origin: route.originStation?.city ?? '',
+      destination: route.destinationStation?.city ?? '',
+      originStation: route.originStation
+        ? {
+            id: route.originStation.id,
+            name: route.originStation.name,
+            city: route.originStation.city,
+          }
+        : null,
+      destinationStation: route.destinationStation
+        ? {
+            id: route.destinationStation.id,
+            name: route.destinationStation.name,
+            city: route.destinationStation.city,
+          }
+        : null,
+      fareEtb: decimalToNumber(route.officialFare),
+      distanceKm: route.distanceKm,
+    }))
+    .sort((a, b) =>
+      `${a.origin}-${a.destination}`.localeCompare(`${b.origin}-${b.destination}`),
+    );
+}
+
+export async function createPassengerTripRequest(
+  passengerId: string,
+  input: CreateTripRequestInput,
+) {
+  const parsedDate = new Date(
+    /^\d{4}-\d{2}-\d{2}$/.test(input.requestedDate)
+      ? `${input.requestedDate}T00:00:00.000Z`
+      : input.requestedDate,
+  );
+
+  if (Number.isNaN(parsedDate.getTime())) {
+    throw Errors.badRequest('INVALID_REQUEST_DATE', 'requestedDate is invalid');
+  }
+
+  const startOfTodayUtc = new Date();
+  startOfTodayUtc.setUTCHours(0, 0, 0, 0);
+  if (parsedDate.getTime() < startOfTodayUtc.getTime()) {
+    throw Errors.badRequest(
+      'INVALID_REQUEST_DATE',
+      'requestedDate cannot be in the past',
+    );
+  }
+
+  return db.transaction(async (tx) => {
+    const route = await tx.orm.public.Route.where({ id: input.routeId })
+      .include('originStation')
+      .include('destinationStation')
+      .first();
+
+    if (!route) {
+      throw Errors.notFound('ROUTE_NOT_FOUND', 'Route not found');
+    }
+
+    if (!route.isActive) {
+      throw Errors.conflict('ROUTE_INACTIVE', 'This route is currently inactive');
+    }
+
+    const created = await tx.orm.public.TripRequest.create({
+      passengerId,
+      routeId: route.id,
+      requestedDate: parsedDate,
+      seatsRequested: input.seatsRequested,
+      channel: input.channel,
+    });
+
+    await logAudit(
+      {
+        entityType: 'TripRequest',
+        entityId: created.id,
+        action: 'TRIP_REQUEST_CREATED',
+        newValue: {
+          routeId: route.id,
+          requestedDate: parsedDate.toISOString(),
+          seatsRequested: created.seatsRequested,
+          channel: created.channel,
+        },
+        actorId: passengerId,
+        actorRole: 'PASSENGER',
+        channel: created.channel,
+      },
+      tx,
+    );
+
+    return {
+      id: created.id,
+      passengerId: created.passengerId,
+      routeId: created.routeId,
+      origin: route.originStation?.city ?? '',
+      destination: route.destinationStation?.city ?? '',
+      fareEtb: decimalToNumber(route.officialFare),
+      requestedDate: created.requestedDate.toISOString(),
+      seatsRequested: created.seatsRequested,
+      channel: created.channel,
+      status: 'Pending' as const,
+      createdAt: created.createdAt.toISOString(),
+    };
+  });
+}
+
+export async function listPassengerTripRequests(passengerId: string) {
+  const requests = await db.orm.public.TripRequest.where({ passengerId })
+    .include('route', (r) =>
+      r.include('originStation').include('destinationStation'),
+    )
+    .orderBy((tr) => tr.createdAt.desc())
+    .all();
+
+  return requests.map((req) => ({
+    id: req.id,
+    passengerId: req.passengerId,
+    routeId: req.routeId,
+    origin: req.route?.originStation?.city ?? '',
+    destination: req.route?.destinationStation?.city ?? '',
+    fareEtb: req.route ? decimalToNumber(req.route.officialFare) : 0,
+    requestedDate: req.requestedDate.toISOString(),
+    seatsRequested: req.seatsRequested,
+    channel: req.channel,
+    status: 'Pending' as const,
+    createdAt: req.createdAt.toISOString(),
+  }));
 }

@@ -61,8 +61,30 @@ export const verifyTicketQrSchema = z
   })
   .strict();
 
+export const createTripRequestSchema = z
+  .object({
+    routeId: z.string().uuid('routeId must be a valid UUID'),
+    requestedDate: z
+      .string()
+      .trim()
+      .refine(
+        (val) => !Number.isNaN(Date.parse(val)),
+        'requestedDate must be a valid ISO date (YYYY-MM-DD or ISO-8601 timestamp)',
+      ),
+    seatsRequested: z.coerce
+      .number()
+      .int('seatsRequested must be an integer')
+      .min(1, 'Request at least 1 seat')
+      .max(10, 'Maximum 10 seats per trip request')
+      .optional()
+      .default(1),
+    channel: z.enum(['Mobile', 'Web', 'USSD']).optional().default('Mobile'),
+  })
+  .strict();
+
 export type RegisterPassengerInput = z.infer<typeof registerPassengerSchema>;
 export type PassengerTripsQuery = z.infer<typeof passengerTripsQuerySchema>;
 export type UpdatePassengerProfileInput = z.infer<typeof updatePassengerProfileSchema>;
 export type PassengerTicketsQuery = z.infer<typeof passengerTicketsQuerySchema>;
 export type VerifyTicketQrInput = z.infer<typeof verifyTicketQrSchema>;
+export type CreateTripRequestInput = z.infer<typeof createTripRequestSchema>;
