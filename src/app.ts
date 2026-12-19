@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middlewares/error.middleware.js';
+import auditRoutes from './modules/audit/audit.routes.js';
 import authRoutes from './modules/auth/auth.routes.js';
 import passengersRoutes from './modules/passengers/passengers.routes.js';
 import paymentsRoutes from './modules/payments/payments.routes.js';
@@ -59,6 +60,7 @@ export function createApp() {
   });
 
   app.use('/api/auth', authRoutes);
+  app.use('/api/audit', auditRoutes);
   app.use('/api/passengers', passengersRoutes);
   app.use('/api/trips', tripsRoutes);
   app.use('/api/reservations', reservationsRoutes);
