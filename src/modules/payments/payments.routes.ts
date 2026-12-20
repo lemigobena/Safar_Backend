@@ -5,6 +5,7 @@ import { validate } from '../../middlewares/validate.middleware.js';
 import {
   cbeBirrWebhookHandler,
   getPaymentStatusHandler,
+  getRefundsHandler,
   initiatePaymentHandler,
   telebirrWebhookHandler,
 } from './payments.controller.js';
@@ -18,6 +19,13 @@ router.post(
   requireRoles('PASSENGER'),
   validate({ body: initiatePaymentSchema }),
   initiatePaymentHandler,
+);
+
+router.get(
+  '/refunds',
+  authenticate,
+  requireRoles('PASSENGER'),
+  getRefundsHandler,
 );
 
 router.get(

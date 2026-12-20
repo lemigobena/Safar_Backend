@@ -3,6 +3,7 @@ import type { MobileMoneyProvider } from '../../adapters/mobileMoney.adapter.js'
 import { Errors, sendSuccess } from '../../utils/response.js';
 import type { InitiatePaymentInput, TxRefParams } from './payments.schema.js';
 import {
+  getPassengerRefunds,
   getPaymentStatusForPassenger,
   initiatePassengerPayment,
   processMobileMoneyWebhook,
@@ -41,6 +42,14 @@ export const getPaymentStatusHandler: RequestHandler = async (req, res) => {
   const { txRef } = (req.validated?.params ?? req.params) as TxRefParams;
   const result = await getPaymentStatusForPassenger(txRef, req.user.id);
   sendSuccess(res, result, 200);
+};
+
+export const getRefundsHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const refunds = await getPassengerRefunds(req.user.id);
+  sendSuccess(res, refunds, 200);
 };
 
 function makeWebhookHandler(provider: MobileMoneyProvider): RequestHandler {

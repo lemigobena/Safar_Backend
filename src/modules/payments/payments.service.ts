@@ -609,3 +609,64 @@ export async function getPaymentStatusForPassenger(
     updatedAt: payment.updatedAt.toISOString(),
   };
 }
+
+export async function getPassengerRefunds(passengerId: string) {
+  const reservations = await db.orm.public.Reservation.where({ passengerId })
+    .include('payment')
+    .include('trip', (t) =>
+      t
+        .include('route', (r) =>
+          r.include('originStation').include('destinationStation'),
+        )
+        .include('vehicle'),
+    )
+    .orderBy((r) => r.updatedAt.desc())
+    .all();
+
+  const refunds = [];
+
+  for (const res of reservations) {
+    const payment = res.payment;
+    if (!payment) continue;
+    if (payment.status !== 'RefundPending' && payment.status !== 'Refunded') {
+      continue;
+    }
+
+    const isRefunded = payment.status === 'Refunded';
+    const origin = res.trip?.route?.originStation?.city ?? '';
+    const destination = res.trip?.route?.destinationStation?.city ?? '';
+
+    refunds.push({
+      paymentId: payment.id,
+      txRef: payment.txRef,
+      amountEtb: decimalToNumber(payment.amount),
+      method: payment.method,
+      status: payment.status,
+      step: isRefunded ? 3 : 2,
+      steps: [
+        { key: 'PAYMENT_RECEIVED', label: 'Payment Recorded', completed: true },
+        {
+          key: 'REFUND_PENDING',
+          label: 'Refund Under Review',
+          completed: true,
+        },
+        { key: 'REFUNDED', label: 'Refund Completed', completed: isRefunded },
+      ],
+      reservation: {
+        id: res.id,
+        bookingCode: res.bookingCode,
+        seatNo: res.seatNo,
+        status: res.status,
+        route: origin && destination ? `${origin} - ${destination}` : '',
+        origin,
+        destination,
+        plannedDeparture: res.trip?.plannedDeparture.toISOString() ?? '',
+        plateNo: res.trip?.vehicle?.plateNo ?? '',
+      },
+      createdAt: payment.createdAt.toISOString(),
+      updatedAt: payment.updatedAt.toISOString(),
+    });
+  }
+
+  return refunds;
+}
