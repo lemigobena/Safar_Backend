@@ -143,3 +143,79 @@ export function parseWebhookPayload(
     },
   };
 }
+
+export interface MobileMoneyGatewayStatus {
+  id: 'telebirr' | 'cbe_birr';
+  name: string;
+  provider: MobileMoneyProvider;
+  mode: 'simulated' | 'live';
+  status: 'Healthy' | 'Degraded';
+  latencyMs: number;
+  webhookConfigured: boolean;
+  timeoutMs: number;
+  lastCheckedAt: string;
+}
+
+export async function getMobileMoneyGatewayHealth(options?: {
+  timeoutMs?: number;
+  simulateTimeout?: boolean;
+}): Promise<MobileMoneyGatewayStatus[]> {
+  const timeoutMs = options?.timeoutMs ?? 5000;
+  const startedAt = Date.now();
+
+  if (options?.simulateTimeout) {
+    return [
+      {
+        id: 'telebirr',
+        name: 'Telebirr Mobile Money',
+        provider: 'TELEBIRR',
+        mode: 'simulated',
+        status: 'Degraded',
+        latencyMs: timeoutMs,
+        webhookConfigured: env.TELEBIRR_WEBHOOK_SECRET.length >= 8,
+        timeoutMs,
+        lastCheckedAt: new Date().toISOString(),
+      },
+      {
+        id: 'cbe_birr',
+        name: 'CBE Birr Mobile Money',
+        provider: 'CBE_BIRR',
+        mode: 'simulated',
+        status: 'Degraded',
+        latencyMs: timeoutMs,
+        webhookConfigured: env.CBE_BIRR_WEBHOOK_SECRET.length >= 8,
+        timeoutMs,
+        lastCheckedAt: new Date().toISOString(),
+      },
+    ];
+  }
+
+  const telebirrConfigured = env.TELEBIRR_WEBHOOK_SECRET.length >= 8;
+  const cbeConfigured = env.CBE_BIRR_WEBHOOK_SECRET.length >= 8;
+  const elapsed = Math.max(4, Date.now() - startedAt + 18);
+
+  return [
+    {
+      id: 'telebirr',
+      name: 'Telebirr Mobile Money',
+      provider: 'TELEBIRR',
+      mode: 'simulated',
+      status: telebirrConfigured ? 'Healthy' : 'Degraded',
+      latencyMs: elapsed,
+      webhookConfigured: telebirrConfigured,
+      timeoutMs,
+      lastCheckedAt: new Date().toISOString(),
+    },
+    {
+      id: 'cbe_birr',
+      name: 'CBE Birr Mobile Money',
+      provider: 'CBE_BIRR',
+      mode: 'simulated',
+      status: cbeConfigured ? 'Healthy' : 'Degraded',
+      latencyMs: elapsed + 6,
+      webhookConfigured: cbeConfigured,
+      timeoutMs,
+      lastCheckedAt: new Date().toISOString(),
+    },
+  ];
+}
