@@ -4,7 +4,7 @@ import { env } from '../../config/env.js';
 import { signAccessToken } from '../../utils/jwt.js';
 import { Errors } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
-import type { LoginInput } from './auth.schema.js';
+import type { DeveloperLoginInput, LoginInput } from './auth.schema.js';
 
 export interface SafePassengerView {
   id: string;
@@ -136,4 +136,142 @@ export async function getAuthenticatedPassengerProfile(userId: string) {
     throw Errors.notFound('PASSENGER_NOT_FOUND', 'Passenger account not found');
   }
   return toSafePassenger(passenger);
+}
+
+export interface SafeDeveloperView {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  preferredLang: 'EN' | 'AM' | 'AO';
+  readOnlyAccess: boolean;
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export function toSafeDeveloper(dev: {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  preferredLang: 'EN' | 'AM' | 'AO';
+  readOnlyAccess: boolean;
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}): SafeDeveloperView {
+  return {
+    id: dev.id,
+    name: dev.name,
+    email: dev.email,
+    phone: dev.phone,
+    preferredLang: dev.preferredLang,
+    readOnlyAccess: dev.readOnlyAccess,
+    isActive: dev.isActive,
+    createdAt: dev.createdAt,
+    updatedAt: dev.updatedAt,
+  };
+}
+
+export async function loginDeveloper(input: DeveloperLoginInput) {
+  const developer = await db.orm.public.Developer.where({
+    email: input.email,
+  }).first();
+
+  if (!developer) {
+    throw Errors.unauthorized('INVALID_CREDENTIALS', 'Invalid email or password');
+  }
+
+  if (!developer.isActive) {
+    throw Errors.forbidden('ACCOUNT_DISABLED', 'This developer account has been deactivated');
+  }
+
+  const now = new Date();
+  if (developer.lockedUntil && developer.lockedUntil.getTime() > now.getTime()) {
+    throw Errors.forbidden(
+      'ACCOUNT_LOCKED',
+      'Account temporarily locked due to too many failed attempts',
+      { lockedUntil: developer.lockedUntil.toISOString() },
+    );
+  }
+
+  const passwordValid = await bcrypt.compare(input.password, developer.passwordHash);
+  if (!passwordValid) {
+    const nextFailedAttempts = developer.failedAttempts + 1;
+    const shouldLock = nextFailedAttempts >= env.AUTH_MAX_FAILED_ATTEMPTS;
+    const lockedUntil = shouldLock
+      ? new Date(now.getTime() + env.AUTH_LOCKOUT_MINUTES * 60_000)
+      : null;
+
+    await db.orm.public.Developer.where({ id: developer.id }).update({
+      failedAttempts: nextFailedAttempts,
+      lockedUntil,
+      updatedAt: now,
+    });
+
+    await logAudit({
+      entityType: 'Developer',
+      entityId: developer.id,
+      action: shouldLock ? 'DEVELOPER_LOGIN_LOCKED' : 'DEVELOPER_LOGIN_FAILED',
+      oldValue: { failedAttempts: developer.failedAttempts },
+      newValue: {
+        failedAttempts: nextFailedAttempts,
+        lockedUntil: lockedUntil?.toISOString() ?? null,
+      },
+      actorId: developer.id,
+      actorRole: 'DEVELOPER',
+      channel: input.channel,
+    });
+
+    if (shouldLock) {
+      throw Errors.forbidden(
+        'ACCOUNT_LOCKED',
+        'Account temporarily locked due to too many failed attempts',
+        { lockedUntil: lockedUntil?.toISOString() ?? null },
+      );
+    }
+
+    throw Errors.unauthorized('INVALID_CREDENTIALS', 'Invalid email or password');
+  }
+
+  if (developer.failedAttempts > 0 || developer.lockedUntil !== null) {
+    await db.orm.public.Developer.where({ id: developer.id }).update({
+      failedAttempts: 0,
+      lockedUntil: null,
+      updatedAt: now,
+    });
+  }
+
+  const token = signAccessToken({
+    sub: developer.id,
+    role: 'DEVELOPER',
+    phone: developer.phone,
+    preferredLang: developer.preferredLang,
+    name: developer.name,
+  });
+
+  await logAudit({
+    entityType: 'Developer',
+    entityId: developer.id,
+    action: 'DEVELOPER_LOGGED_IN',
+    newValue: { channel: input.channel, email: developer.email },
+    actorId: developer.id,
+    actorRole: 'DEVELOPER',
+    channel: input.channel,
+  });
+
+  return {
+    token,
+    role: 'DEVELOPER' as const,
+    user: toSafeDeveloper(developer),
+  };
+}
+
+export async function getAuthenticatedDeveloperProfile(userId: string) {
+  const developer = await db.orm.public.Developer.where({ id: userId }).first();
+  if (!developer) {
+    throw Errors.notFound('DEVELOPER_NOT_FOUND', 'Developer account not found');
+  }
+  return toSafeDeveloper(developer);
 }
