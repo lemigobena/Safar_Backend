@@ -1,0 +1,76 @@
+import cors from 'cors';
+import express from 'express';
+import helmet from 'helmet';
+import morgan from 'morgan';
+import { env } from './config/env.js';
+import { errorHandler, notFoundHandler } from './middlewares/error.middleware.js';
+import authRoutes from './modules/auth/auth.routes.js';
+import passengersRoutes from './modules/passengers/passengers.routes.js';
+import paymentsRoutes from './modules/payments/payments.routes.js';
+import reservationsRoutes from './modules/reservations/reservations.routes.js';
+import tripsRoutes from './modules/trips/trips.routes.js';
+import ussdRoutes from './modules/ussd/ussd.routes.js';
+import { sendSuccess } from './utils/response.js';
+
+export function createApp() {
+  const app = express();
+
+  app.set('trust proxy', 1);
+
+  app.use(helmet());
+  app.use(
+    cors({
+      origin:
+        env.CORS_ORIGIN === '*'
+          ? true
+          : env.CORS_ORIGIN.split(',').map((origin) => origin.trim()),
+      credentials: true,
+    }),
+  );
+
+  if (env.NODE_ENV !== 'test') {
+    app.use(morgan('dev'));
+  }
+
+  // Capture rawBody so payment webhook HMAC signatures are verified against exact bytes.
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request).rawBody = Buffer.from(buf);
+      },
+    }),
+  );
+  app.use(
+    express.urlencoded({
+      extended: true,
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request).rawBody = Buffer.from(buf);
+      },
+    }),
+  );
+
+  app.get('/health', (_req, res) => {
+    sendSuccess(res, {
+      status: 'ok',
+      service: 'safar-backend',
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.use('/api/auth', authRoutes);
+  app.use('/api/passengers', passengersRoutes);
+  app.use('/api/trips', tripsRoutes);
+  app.use('/api/reservations', reservationsRoutes);
+  app.use('/api/payments', paymentsRoutes);
+  app.use('/api/ussd', ussdRoutes);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
+}
+
+export const app = createApp();
+export default app;
