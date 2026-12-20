@@ -269,6 +269,9 @@ after(async () => {
     await db.orm.public.RegionalManager.where({ id: createdIds.regionalManagerId }).delete();
   }
   if (createdIds.devId) await db.orm.public.Developer.where({ id: createdIds.devId }).delete();
+  if (createdIds.routeId) {
+    await db.orm.public.TripRequest.where({ routeId: createdIds.routeId }).deleteAll();
+  }
   if (createdIds.routeId) await db.orm.public.Route.where({ id: createdIds.routeId }).delete();
   if (createdIds.destStationId) {
     await db.orm.public.Station.where({ id: createdIds.destStationId }).delete();
@@ -794,6 +797,75 @@ describe('API-160 Integration Tests', () => {
       assert.ok(sms.includes('SFR-TEST99'));
       assert.ok(sms.includes('650'));
     }
+  });
+
+  it('supports active routes, passenger trip requests (demand signal), and read-only refund tracking', async () => {
+    const routesRes = await api('/api/passengers/routes');
+    assert.equal(routesRes.status, 200);
+    assert.ok(routesRes.body.data.some((r: any) => r.id === createdIds.routeId));
+
+    const staffReq = await api('/api/passengers/trip-requests', {
+      method: 'POST',
+      token: createdIds.staffToken,
+      body: {
+        routeId: createdIds.routeId,
+        requestedDate: '2027-01-15',
+        seatsRequested: 2,
+      },
+    });
+    assert.equal(staffReq.status, 403);
+
+    const pastReq = await api('/api/passengers/trip-requests', {
+      method: 'POST',
+      token: createdIds.passengerAToken,
+      body: {
+        routeId: createdIds.routeId,
+        requestedDate: '2020-01-01',
+        seatsRequested: 1,
+      },
+    });
+    assert.equal(pastReq.status, 400);
+    assert.equal(pastReq.body.error?.code, 'INVALID_REQUEST_DATE');
+
+    const createdReq = await api('/api/passengers/trip-requests', {
+      method: 'POST',
+      token: createdIds.passengerAToken,
+      body: {
+        routeId: createdIds.routeId,
+        requestedDate: '2027-01-15',
+        seatsRequested: 2,
+        channel: 'Mobile',
+      },
+    });
+    assert.equal(createdReq.status, 201);
+    assert.equal(createdReq.body.data.status, 'Pending');
+    assert.equal(createdReq.body.data.seatsRequested, 2);
+
+    const listMine = await api('/api/passengers/trip-requests', {
+      token: createdIds.passengerAToken,
+    });
+    assert.equal(listMine.status, 200);
+    assert.ok(listMine.body.data.some((r: any) => r.id === createdReq.body.data.id));
+
+    const refundsB = await api('/api/payments/refunds', {
+      token: createdIds.passengerBToken,
+    });
+    assert.equal(refundsB.status, 200);
+    const refund = refundsB.body.data.find((r: any) => r.txRef === createdIds.lateTxRef);
+    assert.ok(refund, 'Expected late RefundPending payment in /api/payments/refunds');
+    assert.equal(refund.status, 'RefundPending');
+    assert.equal(refund.step, 2);
+    assert.equal(refund.steps.length, 3);
+
+    // Cross-passenger isolation: Passenger A does not see Passenger B's refund
+    const refundsA = await api('/api/payments/refunds', {
+      token: createdIds.passengerAToken,
+    });
+    assert.equal(refundsA.status, 200);
+    assert.equal(
+      refundsA.body.data.some((r: any) => r.txRef === createdIds.lateTxRef),
+      false,
+    );
   });
 
   it('records append-only AuditLog entries for all critical state mutations', async () => {
