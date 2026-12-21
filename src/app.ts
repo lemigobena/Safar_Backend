@@ -6,6 +6,7 @@ import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middlewares/error.middleware.js';
 import { requestMetricsMiddleware } from './middlewares/metrics.middleware.js';
 import { apiRateLimiter } from './middlewares/rateLimit.middleware.js';
+import auditRoutes from './modules/audit/audit.routes.js';
 import authRoutes from './modules/auth/auth.routes.js';
 import developersRoutes from './modules/developers/developers.routes.js';
 import passengersRoutes from './modules/passengers/passengers.routes.js';
@@ -67,6 +68,7 @@ export function createApp() {
   app.use('/api', apiRateLimiter);
   app.use('/api/auth', authRoutes);
   app.use('/api/developers', developersRoutes);
+  app.use('/api/audit', auditRoutes);
   app.use('/api/passengers', passengersRoutes);
   app.use('/api/trips', tripsRoutes);
   app.use('/api/reservations', reservationsRoutes);
