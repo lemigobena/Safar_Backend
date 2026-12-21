@@ -2,22 +2,36 @@ import type { RequestHandler } from 'express';
 import { Errors, sendSuccess } from '../../utils/response.js';
 import type {
   ProvisionAccountInput,
+  SimulateUssdInput,
   ToggleAccountStatusInput,
+  UnlockAccountInput,
   UpdateDeveloperConfigInput,
+  VerifyWebhookInput,
 } from './developers.schema.js';
 import {
   getDiagnosticsOverview,
   getGatewayHealthReport,
+  getRuntimeTelemetry,
   getSystemConfig,
+  listSimulatedSmsOutbox,
   listTopTierAccounts,
   provisionTopTierAccount,
+  simulateDeveloperUssd,
+  testWebhookSignature,
   toggleTopTierAccountStatus,
+  triggerManualSeatLockSweep,
+  unlockTopTierAccount,
   updateSystemConfig,
 } from './developers.service.js';
 
 export const getDiagnosticsHandler: RequestHandler = async (_req, res) => {
   const overview = await getDiagnosticsOverview();
   sendSuccess(res, overview, 200);
+};
+
+export const getRuntimeTelemetryHandler: RequestHandler = async (_req, res) => {
+  const telemetry = await getRuntimeTelemetry();
+  sendSuccess(res, telemetry, 200);
 };
 
 export const getGatewaysHandler: RequestHandler = async (req, res) => {
@@ -63,4 +77,39 @@ export const toggleAccountStatusHandler: RequestHandler = async (req, res) => {
   const input = (req.validated?.body ?? req.body) as ToggleAccountStatusInput;
   const updated = await toggleTopTierAccountStatus(params.id, input, req.user.id);
   sendSuccess(res, updated, 200);
+};
+
+export const unlockAccountHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const params = (req.validated?.params ?? req.params) as { id: string };
+  const input = (req.validated?.body ?? req.body) as UnlockAccountInput;
+  const unlocked = await unlockTopTierAccount(params.id, input, req.user.id);
+  sendSuccess(res, unlocked, 200);
+};
+
+export const triggerSeatLockSweepHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const result = await triggerManualSeatLockSweep(req.user.id);
+  sendSuccess(res, result, 200);
+};
+
+export const getSmsOutboxHandler: RequestHandler = async (_req, res) => {
+  const outbox = listSimulatedSmsOutbox();
+  sendSuccess(res, outbox, 200);
+};
+
+export const simulateUssdHandler: RequestHandler = async (req, res) => {
+  const input = (req.validated?.body ?? req.body) as SimulateUssdInput;
+  const result = await simulateDeveloperUssd(input);
+  sendSuccess(res, result, 200);
+};
+
+export const verifyWebhookHandler: RequestHandler = async (req, res) => {
+  const input = (req.validated?.body ?? req.body) as VerifyWebhookInput;
+  const result = testWebhookSignature(input);
+  sendSuccess(res, result, 200);
 };
