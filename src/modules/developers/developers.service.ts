@@ -1,15 +1,29 @@
 import bcrypt from 'bcryptjs';
-import { getMobileMoneyGatewayHealth } from '../../adapters/mobileMoney.adapter.js';
-import { getUssdSmsGatewayHealth } from '../../adapters/ussdSms.adapter.js';
+import crypto from 'node:crypto';
+import {
+  getMobileMoneyGatewayHealth,
+  getWebhookSecret,
+  parseWebhookPayload,
+  verifyWebhookSignature,
+} from '../../adapters/mobileMoney.adapter.js';
+import {
+  getRecentSimulatedSms,
+  getUssdSmsGatewayHealth,
+  handleUssdRequest,
+} from '../../adapters/ussdSms.adapter.js';
 import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
+import { expireStaleSeatLocks } from '../../jobs/seatLock.job.js';
 import { getApiLatencyMetrics } from '../../middlewares/metrics.middleware.js';
 import { Errors } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
 import type {
   ProvisionAccountInput,
+  SimulateUssdInput,
   ToggleAccountStatusInput,
+  UnlockAccountInput,
   UpdateDeveloperConfigInput,
+  VerifyWebhookInput,
 } from './developers.schema.js';
 
 export interface SystemRuntimeConfig {
@@ -174,6 +188,8 @@ export interface ManagedAccountView {
   scope: string;
   regionId: string | null;
   isActive: boolean;
+  failedAttempts: number;
+  lockedUntil: string | null;
   preferredLang: 'EN' | 'AM' | 'AO';
   createdAt: string;
 }
@@ -200,6 +216,8 @@ export async function listTopTierAccounts(): Promise<{
       scope: 'National (Ministry of Logistics)',
       regionId: null,
       isActive: f.isActive,
+      failedAttempts: f.failedAttempts,
+      lockedUntil: f.lockedUntil ? f.lockedUntil.toISOString() : null,
       preferredLang: f.preferredLang,
       createdAt: f.createdAt.toISOString(),
     })),
@@ -212,6 +230,8 @@ export async function listTopTierAccounts(): Promise<{
       scope: r.region ? `${r.region.name} (${r.region.code})` : r.regionId,
       regionId: r.regionId,
       isActive: r.isActive,
+      failedAttempts: r.failedAttempts,
+      lockedUntil: r.lockedUntil ? r.lockedUntil.toISOString() : null,
       preferredLang: r.preferredLang,
       createdAt: r.createdAt.toISOString(),
     })),
@@ -290,6 +310,8 @@ export async function provisionTopTierAccount(
       scope: 'National (Ministry of Logistics)',
       regionId: null,
       isActive: created.isActive,
+      failedAttempts: created.failedAttempts,
+      lockedUntil: null,
       preferredLang: created.preferredLang,
       createdAt: created.createdAt.toISOString(),
     };
@@ -358,6 +380,8 @@ export async function provisionTopTierAccount(
     scope: `${region.name} (${region.code})`,
     regionId: region.id,
     isActive: created.isActive,
+    failedAttempts: created.failedAttempts,
+    lockedUntil: null,
     preferredLang: created.preferredLang,
     createdAt: created.createdAt.toISOString(),
   };
@@ -434,5 +458,195 @@ export async function toggleTopTierAccountStatus(
     id: existing.id,
     role: 'RegionalManager' as const,
     isActive: input.isActive,
+  };
+}
+
+export async function unlockTopTierAccount(
+  id: string,
+  input: UnlockAccountInput,
+  developerId: string,
+) {
+  const now = new Date();
+  if (input.role === 'FederalManager') {
+    const existing = await db.orm.public.FederalManager.where({ id }).first();
+    if (!existing) {
+      throw Errors.notFound('ACCOUNT_NOT_FOUND', 'Federal Manager account not found');
+    }
+
+    await db.transaction(async (tx) => {
+      await tx.orm.public.FederalManager.where({ id }).update({
+        failedAttempts: 0,
+        lockedUntil: null,
+        updatedAt: now,
+      });
+
+      await logAudit(
+        {
+          entityType: 'FederalManager',
+          entityId: id,
+          action: 'ACCOUNT_LOCKOUT_CLEARED',
+          oldValue: {
+            failedAttempts: existing.failedAttempts,
+            lockedUntil: existing.lockedUntil?.toISOString() ?? null,
+          },
+          newValue: { failedAttempts: 0, lockedUntil: null },
+          actorId: developerId,
+          actorRole: 'DEVELOPER',
+          channel: 'Web',
+        },
+        tx,
+      );
+    });
+
+    return {
+      id: existing.id,
+      role: 'FederalManager' as const,
+      failedAttempts: 0,
+      lockedUntil: null,
+    };
+  }
+
+  const existing = await db.orm.public.RegionalManager.where({ id }).first();
+  if (!existing) {
+    throw Errors.notFound('ACCOUNT_NOT_FOUND', 'Regional Manager account not found');
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.orm.public.RegionalManager.where({ id }).update({
+      failedAttempts: 0,
+      lockedUntil: null,
+      updatedAt: now,
+    });
+
+    await logAudit(
+      {
+        entityType: 'RegionalManager',
+        entityId: id,
+        action: 'ACCOUNT_LOCKOUT_CLEARED',
+        oldValue: {
+          failedAttempts: existing.failedAttempts,
+          lockedUntil: existing.lockedUntil?.toISOString() ?? null,
+        },
+        newValue: { failedAttempts: 0, lockedUntil: null },
+        actorId: developerId,
+        actorRole: 'DEVELOPER',
+        channel: 'Web',
+      },
+      tx,
+    );
+  });
+
+  return {
+    id: existing.id,
+    role: 'RegionalManager' as const,
+    failedAttempts: 0,
+    lockedUntil: null,
+  };
+}
+
+export async function getRuntimeTelemetry() {
+  const dbStart = Date.now();
+  let dbStatus: 'Healthy' | 'Degraded' = 'Healthy';
+  let auditLogCount = 0;
+  let activeSeatLocks = 0;
+
+  try {
+    const [auditRows, lockedRows] = await Promise.all([
+      db.orm.public.AuditLog.all(),
+      db.orm.public.Reservation.where({ status: 'Locked' }).all(),
+    ]);
+    auditLogCount = auditRows.length;
+    activeSeatLocks = lockedRows.length;
+  } catch {
+    dbStatus = 'Degraded';
+  }
+
+  const dbLatencyMs = Math.max(1, Date.now() - dbStart);
+  const mem = process.memoryUsage();
+  const metrics = getApiLatencyMetrics();
+
+  return {
+    nodeVersion: process.version,
+    platform: process.platform,
+    environment: env.NODE_ENV,
+    uptimeSeconds: metrics.uptimeSeconds,
+    memory: {
+      rssMb: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
+      heapUsedMb: Math.round((mem.heapUsed / 1024 / 1024) * 10) / 10,
+      heapTotalMb: Math.round((mem.heapTotal / 1024 / 1024) * 10) / 10,
+    },
+    database: {
+      status: dbStatus,
+      latencyMs: dbLatencyMs,
+    },
+    auditLogCount,
+    activeSeatLocks,
+    rateLimitPolicy: {
+      apiRequestsPerMinute: 120,
+      authRequestsPer15Minutes: 20,
+    },
+    corsOrigin: env.CORS_ORIGIN,
+  };
+}
+
+export async function triggerManualSeatLockSweep(developerId: string) {
+  const result = await expireStaleSeatLocks();
+  await logAudit({
+    entityType: 'Job',
+    entityId: 'seatLock.job',
+    action: 'DEVELOPER_SEAT_LOCK_SWEEP_TRIGGERED',
+    newValue: result,
+    actorId: developerId,
+    actorRole: 'DEVELOPER',
+    channel: 'Web',
+  });
+  return {
+    ...result,
+    executedAt: new Date().toISOString(),
+  };
+}
+
+export function listSimulatedSmsOutbox() {
+  const messages = getRecentSimulatedSms();
+  return {
+    messages,
+    count: messages.length,
+  };
+}
+
+export async function simulateDeveloperUssd(input: SimulateUssdInput) {
+  return handleUssdRequest({
+    sessionId: input.sessionId,
+    phoneNumber: input.phoneNumber,
+    text: input.text,
+    serviceCode: input.serviceCode,
+  });
+}
+
+export function testWebhookSignature(input: VerifyWebhookInput) {
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(input.rawPayload);
+  } catch {
+    throw Errors.badRequest('INVALID_JSON', 'rawPayload must be valid JSON');
+  }
+
+  const normalized = parseWebhookPayload(input.provider, parsedJson);
+  const expectedSignature = crypto
+    .createHmac('sha256', getWebhookSecret(input.provider))
+    .update(input.rawPayload, 'utf8')
+    .digest('hex');
+
+  const signatureValid = input.signature
+    ? verifyWebhookSignature(input.provider, input.rawPayload, input.signature)
+    : verifyWebhookSignature(input.provider, input.rawPayload, expectedSignature);
+
+  return {
+    provider: input.provider,
+    signatureValid,
+    expectedSignature,
+    payloadValid: normalized.success,
+    normalized: normalized.success ? normalized.data : null,
+    issues: normalized.success ? [] : normalized.issues,
   };
 }

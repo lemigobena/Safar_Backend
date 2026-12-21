@@ -59,6 +59,32 @@ export const gatewayHealthQuerySchema = z
   })
   .strict();
 
+export const unlockAccountSchema = z
+  .object({
+    role: z.enum(['FederalManager', 'RegionalManager']),
+  })
+  .strict();
+
+export const simulateUssdSchema = z
+  .object({
+    sessionId: z.string().trim().min(1).max(128).optional().default('dev-sim-session'),
+    phoneNumber: ethiopianPhoneSchema,
+    text: z.string().max(200).optional().default(''),
+    serviceCode: z.string().trim().optional().default('*842#'),
+  })
+  .strict();
+
+export const verifyWebhookSchema = z
+  .object({
+    provider: z.enum(['TELEBIRR', 'CBE_BIRR']),
+    rawPayload: z.string().min(2, 'JSON payload string is required').max(10_000),
+    signature: z.string().trim().optional(),
+  })
+  .strict();
+
 export type UpdateDeveloperConfigInput = z.infer<typeof updateDeveloperConfigSchema>;
 export type ProvisionAccountInput = z.infer<typeof provisionAccountSchema>;
 export type ToggleAccountStatusInput = z.infer<typeof toggleAccountStatusSchema>;
+export type UnlockAccountInput = z.infer<typeof unlockAccountSchema>;
+export type SimulateUssdInput = z.infer<typeof simulateUssdSchema>;
+export type VerifyWebhookInput = z.infer<typeof verifyWebhookSchema>;
