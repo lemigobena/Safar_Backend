@@ -85,6 +85,35 @@ async function seed() {
     });
   }
 
+  let lemiDev = await db.orm.public.Developer.where({
+    email: 'lemi.dev@safar.gov.et',
+  }).first();
+  if (!lemiDev) {
+    lemiDev = await db.orm.public.Developer.create({
+      name: 'Lemi Gobena',
+      phone: '+251900000011',
+      email: 'lemi.dev@safar.gov.et',
+      passwordHash,
+      preferredLang: 'EN',
+      readOnlyAccess: true,
+      updatedAt: now,
+    });
+  }
+
+  let federalMgr = await db.orm.public.FederalManager.where({
+    email: 'solomon.mol@safar.gov.et',
+  }).first();
+  if (!federalMgr) {
+    federalMgr = await db.orm.public.FederalManager.create({
+      name: 'Dr. Solomon Mengistu',
+      phone: '+251900000401',
+      email: 'solomon.mol@safar.gov.et',
+      passwordHash,
+      registeredByDevId: lemiDev.id,
+      updatedAt: now,
+    });
+  }
+
   let regionalMgr = await db.orm.public.RegionalManager.where({
     email: 'regional.aa@safar.local',
   }).first();
