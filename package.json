@@ -4,7 +4,8 @@
   "description": "Part of the **Safar** Intercity Transportation Coordination and Departure Management System (Group 15).",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "tsx --test tests/unit/developer-rbac-contract.test.ts",
+    "test:developer": "tsx --test tests/unit/developer-rbac-contract.test.ts",
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
