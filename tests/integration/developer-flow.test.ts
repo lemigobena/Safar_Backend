@@ -173,7 +173,7 @@ describe('Developer Backend Live PostgreSQL Integration Flow', () => {
     assert.equal(regRes.status, 201);
     created.regionalManagerId = regRes.body.data.id;
 
-    // 6. Toggle account status
+    // 6. Toggle account status & clear lockout
     const toggleRes = await apiFetch(
       `/api/developers/accounts/${created.regionalManagerId}/status`,
       {
@@ -184,6 +184,63 @@ describe('Developer Backend Live PostgreSQL Integration Flow', () => {
     );
     assert.equal(toggleRes.status, 200);
     assert.equal(toggleRes.body.data.isActive, false);
+
+    const unlockRes = await apiFetch(
+      `/api/developers/accounts/${created.regionalManagerId}/unlock`,
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ role: 'RegionalManager' }),
+      },
+    );
+    assert.equal(unlockRes.status, 200);
+    assert.equal(unlockRes.body.data.failedAttempts, 0);
+
+    // 6b. Workbench: Runtime telemetry, Seat-Lock sweep job, USSD simulation, SMS outbox & Webhook HMAC verifier
+    const runtimeRes = await apiFetch('/api/developers/runtime', { headers: authHeaders });
+    assert.equal(runtimeRes.status, 200);
+    assert.ok(runtimeRes.body.data.nodeVersion);
+    assert.equal(runtimeRes.body.data.database.status, 'Healthy');
+
+    const sweepRes = await apiFetch('/api/developers/jobs/seat-lock-sweep', {
+      method: 'POST',
+      headers: authHeaders,
+    });
+    assert.equal(sweepRes.status, 200);
+    assert.equal(typeof sweepRes.body.data.expiredCount, 'number');
+
+    const ussdRes = await apiFetch('/api/developers/ussd/simulate', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        sessionId: `dev-ussd-${tag}`,
+        phoneNumber: '+251911000001',
+        text: '',
+      }),
+    });
+    assert.equal(ussdRes.status, 200);
+    assert.equal(ussdRes.body.data.type, 'CON');
+
+    const smsRes = await apiFetch('/api/developers/sms-outbox', { headers: authHeaders });
+    assert.equal(smsRes.status, 200);
+    assert.ok(Array.isArray(smsRes.body.data.messages));
+
+    const webhookVerifyRes = await apiFetch('/api/developers/gateways/verify-webhook', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        provider: 'TELEBIRR',
+        rawPayload: JSON.stringify({
+          txRef: 'SFR-TX-TEST01',
+          status: 'PAID',
+          amount: 650,
+          currency: 'ETB',
+        }),
+      }),
+    });
+    assert.equal(webhookVerifyRes.status, 200);
+    assert.equal(webhookVerifyRes.body.data.signatureValid, true);
+    assert.equal(webhookVerifyRes.body.data.payloadValid, true);
 
     // 7. Read-only audit cursor pagination + detail fetch
     const auditPage1 = await apiFetch('/api/audit?limit=2&actorRole=DEVELOPER', {
