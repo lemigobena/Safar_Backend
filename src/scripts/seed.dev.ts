@@ -24,6 +24,7 @@ async function findOrCreateRoute(
   destinationStationId: string,
   officialFare: string,
   distanceKm: number,
+  updatedByFederalId?: string,
 ) {
   const existing = await db.orm.public.Route.where({
     originStationId,
@@ -36,6 +37,7 @@ async function findOrCreateRoute(
     officialFare,
     distanceKm,
     isActive: true,
+    ...(updatedByFederalId ? { updatedByFederalId } : {}),
     updatedAt: new Date(),
   });
 }
@@ -45,35 +47,47 @@ async function seed() {
   const nextYear = new Date(now.getTime() + 365 * 24 * 60 * 60_000);
   const passwordHash = await bcrypt.hash('SafarPass123', 10);
 
-  // Regions
-  const addisRegion = await findOrCreateRegion('Addis Ababa', 'AA');
-  const sidamaRegion = await findOrCreateRegion('Sidama', 'SD');
-  const amharaRegion = await findOrCreateRegion('Amhara', 'AM');
-  const oromiaRegion = await findOrCreateRegion('Oromia', 'OR');
+  // =========================================================================
+  // 1. Regions (8 major Ethiopian regions / city administrations)
+  // =========================================================================
+  const regionSeeds = [
+    { name: 'Addis Ababa', code: 'AA' },
+    { name: 'Oromia', code: 'OR' },
+    { name: 'Amhara', code: 'AM' },
+    { name: 'Sidama', code: 'SD' },
+    { name: 'Tigray', code: 'TG' },
+    { name: 'Somali', code: 'SM' },
+    { name: 'South Ethiopia', code: 'SE' },
+    { name: 'Dire Dawa', code: 'DD' },
+  ];
+  const regions: Record<string, Awaited<ReturnType<typeof findOrCreateRegion>>> = {};
+  for (const r of regionSeeds) {
+    regions[r.code] = await findOrCreateRegion(r.name, r.code);
+  }
 
-  // Stations
-  const aaStation = await findOrCreateStation(
-    'Meskel Square Bus Terminal',
-    'Addis Ababa',
-    addisRegion.id,
-  );
-  const hawassaStation = await findOrCreateStation(
-    'Hawassa Central Terminal',
-    'Hawassa',
-    sidamaRegion.id,
-  );
-  const bahirDarStation = await findOrCreateStation(
-    'Bahir Dar Regional Terminal',
-    'Bahir Dar',
-    amharaRegion.id,
-  );
-  const adamaStation = await findOrCreateStation(
-    'Adama Bus Terminal',
-    'Adama',
-    oromiaRegion.id,
-  );
+  // =========================================================================
+  // 2. Major Intercity Bus Terminals (10 stations)
+  // =========================================================================
+  const stationSeeds = [
+    { key: 'aa_meskel', name: 'Meskel Square Bus Terminal', city: 'Addis Ababa', region: 'AA' },
+    { key: 'aa_mercato', name: 'Mercato Autobus Tera', city: 'Addis Ababa', region: 'AA' },
+    { key: 'adama', name: 'Adama Bus Terminal', city: 'Adama', region: 'OR' },
+    { key: 'jimma', name: 'Jimma Regional Terminal', city: 'Jimma', region: 'OR' },
+    { key: 'hawassa', name: 'Hawassa Central Terminal', city: 'Hawassa', region: 'SD' },
+    { key: 'bahir_dar', name: 'Bahir Dar Regional Terminal', city: 'Bahir Dar', region: 'AM' },
+    { key: 'gondar', name: 'Gondar Bus Terminal', city: 'Gondar', region: 'AM' },
+    { key: 'mekelle', name: 'Mekelle Regional Terminal', city: 'Mekelle', region: 'TG' },
+    { key: 'jijiga', name: 'Jijiga Central Terminal', city: 'Jijiga', region: 'SM' },
+    { key: 'dire_dawa', name: 'Dire Dawa Bus Terminal', city: 'Dire Dawa', region: 'DD' },
+  ];
+  const stations: Record<string, Awaited<ReturnType<typeof findOrCreateStation>>> = {};
+  for (const s of stationSeeds) {
+    stations[s.key] = await findOrCreateStation(s.name, s.city, regions[s.region]!.id);
+  }
 
-  // Minimal staff chain required by Driver/Trip FKs
+  // =========================================================================
+  // 3. Developers (2)
+  // =========================================================================
   let dev = await db.orm.public.Developer.where({ email: 'dev@safar.local' }).first();
   if (!dev) {
     dev = await db.orm.public.Developer.create({
@@ -81,13 +95,12 @@ async function seed() {
       phone: '+251900000001',
       email: 'dev@safar.local',
       passwordHash,
+      readOnlyAccess: false,
       updatedAt: now,
     });
   }
 
-  let lemiDev = await db.orm.public.Developer.where({
-    email: 'lemi.dev@safar.gov.et',
-  }).first();
+  let lemiDev = await db.orm.public.Developer.where({ email: 'lemi.dev@safar.gov.et' }).first();
   if (!lemiDev) {
     lemiDev = await db.orm.public.Developer.create({
       name: 'Lemi Gobena',
@@ -95,147 +108,234 @@ async function seed() {
       email: 'lemi.dev@safar.gov.et',
       passwordHash,
       preferredLang: 'EN',
-      readOnlyAccess: true,
+      readOnlyAccess: false,
       updatedAt: now,
     });
   }
 
-  let federalMgr = await db.orm.public.FederalManager.where({
-    email: 'solomon.mol@safar.gov.et',
-  }).first();
-  if (!federalMgr) {
-    federalMgr = await db.orm.public.FederalManager.create({
-      name: 'Dr. Solomon Mengistu',
-      phone: '+251900000401',
-      email: 'solomon.mol@safar.gov.et',
-      passwordHash,
-      registeredByDevId: lemiDev.id,
-      updatedAt: now,
-    });
+  // =========================================================================
+  // 4. Federal Managers (2 — Ministry of Logistics)
+  // =========================================================================
+  const fedSeeds = [
+    { name: 'Dr. Solomon Mengistu', email: 'solomon.mol@safar.gov.et', phone: '+251911000401', lang: 'EN' as const },
+    { name: 'W/ro Mekdes Tadesse', email: 'mekdes.mol@safar.gov.et', phone: '+251911000402', lang: 'AM' as const },
+  ];
+  const federalManagers = [];
+  for (const f of fedSeeds) {
+    let existing = await db.orm.public.FederalManager.where({ email: f.email }).first();
+    if (!existing) {
+      existing = await db.orm.public.FederalManager.create({
+        name: f.name,
+        phone: f.phone,
+        email: f.email,
+        passwordHash,
+        preferredLang: f.lang,
+        registeredByDevId: lemiDev.id,
+        updatedAt: now,
+      });
+    }
+    federalManagers.push(existing);
+  }
+  const primaryFed = federalManagers[0]!;
+
+  // =========================================================================
+  // 5. Regional Managers (6 covering major corridors)
+  // =========================================================================
+  const rmSeeds = [
+    { key: 'AA', name: 'AA Regional Manager', email: 'regional.aa@safar.local', phone: '+251900000002', region: 'AA', lang: 'AM' as const },
+    { key: 'OR', name: 'Chaltu Lemma', email: 'chaltu.rm@safar.gov.et', phone: '+251911000501', region: 'OR', lang: 'AO' as const },
+    { key: 'AM', name: 'Tewodros Ayele', email: 'tewodros.rm@safar.gov.et', phone: '+251911000502', region: 'AM', lang: 'AM' as const },
+    { key: 'SD', name: 'Dagnachew Wotango', email: 'dagnachew.rm@safar.gov.et', phone: '+251911000503', region: 'SD', lang: 'EN' as const },
+    { key: 'TG', name: 'Berhane Gebru', email: 'berhane.rm@safar.gov.et', phone: '+251911000504', region: 'TG', lang: 'EN' as const },
+    { key: 'DD', name: 'Halima Yusuf', email: 'halima.rm@safar.gov.et', phone: '+251911000505', region: 'DD', lang: 'AO' as const },
+  ];
+  const rms: Record<string, NonNullable<Awaited<ReturnType<typeof db.orm.public.RegionalManager.first>>>> = {};
+  for (const r of rmSeeds) {
+    let existing = await db.orm.public.RegionalManager.where({ email: r.email }).first();
+    if (!existing) {
+      existing = await db.orm.public.RegionalManager.create({
+        name: r.name,
+        phone: r.phone,
+        email: r.email,
+        passwordHash,
+        regionId: regions[r.region]!.id,
+        registeredByDevId: lemiDev.id,
+        preferredLang: r.lang,
+        updatedAt: now,
+      });
+    }
+    rms[r.key] = existing;
   }
 
-  let regionalMgr = await db.orm.public.RegionalManager.where({
-    email: 'regional.aa@safar.local',
-  }).first();
-  if (!regionalMgr) {
-    regionalMgr = await db.orm.public.RegionalManager.create({
-      name: 'AA Regional Manager',
-      phone: '+251900000002',
-      email: 'regional.aa@safar.local',
-      passwordHash,
-      regionId: addisRegion.id,
-      registeredByDevId: dev.id,
-      updatedAt: now,
-    });
+  // =========================================================================
+  // 6. Station Managers (6)
+  // =========================================================================
+  const smSeeds = [
+    { key: 'aa_meskel', name: 'Meskel Station Manager', email: 'station.aa@safar.local', phone: '+251900000003', station: 'aa_meskel', rm: 'AA', lang: 'AM' as const },
+    { key: 'aa_mercato', name: 'Birhanu Tesfaye', email: 'station.mercato@safar.gov.et', phone: '+251911000602', station: 'aa_mercato', rm: 'AA', lang: 'AM' as const },
+    { key: 'adama', name: 'Adama Station Manager', email: 'station.adama@safar.gov.et', phone: '+251900000023', station: 'adama', rm: 'OR', lang: 'AO' as const },
+    { key: 'hawassa', name: 'Samson Bekele', email: 'station.hawassa@safar.gov.et', phone: '+251911000604', station: 'hawassa', rm: 'SD', lang: 'EN' as const },
+    { key: 'bahir_dar', name: 'Alemayehu Worku', email: 'station.bd@safar.gov.et', phone: '+251911000605', station: 'bahir_dar', rm: 'AM', lang: 'AM' as const },
+    { key: 'dire_dawa', name: 'Faysal Ahmed', email: 'station.dd@safar.gov.et', phone: '+251911000606', station: 'dire_dawa', rm: 'DD', lang: 'AO' as const },
+  ];
+  const sms: Record<string, NonNullable<Awaited<ReturnType<typeof db.orm.public.StationManager.first>>>> = {};
+  for (const s of smSeeds) {
+    let existing = await db.orm.public.StationManager.where({ email: s.email }).first();
+    if (!existing) {
+      existing = await db.orm.public.StationManager.create({
+        name: s.name,
+        phone: s.phone,
+        email: s.email,
+        passwordHash,
+        stationId: stations[s.station]!.id,
+        registeredByRegionalId: rms[s.rm]!.id,
+        preferredLang: s.lang,
+        updatedAt: now,
+      });
+    }
+    sms[s.key] = existing;
   }
 
-  let stationMgr = await db.orm.public.StationManager.where({
-    email: 'station.aa@safar.local',
-  }).first();
-  if (!stationMgr) {
-    stationMgr = await db.orm.public.StationManager.create({
-      name: 'Meskel Station Manager',
-      phone: '+251900000003',
-      email: 'station.aa@safar.local',
-      passwordHash,
-      stationId: aaStation.id,
-      registeredByRegionalId: regionalMgr.id,
-      updatedAt: now,
-    });
+  // =========================================================================
+  // 7. Station Operators (8)
+  // =========================================================================
+  const opSeeds = [
+    { key: 'aa_meskel', name: 'Meskel Station Operator', email: 'operator.aa@safar.local', phone: '+251900000004', station: 'aa_meskel', sm: 'aa_meskel', lang: 'AM' as const },
+    { key: 'aa_meskel_2', name: 'Tigist Hailu', email: 'tigist.op@safar.gov.et', phone: '+251911000702', station: 'aa_meskel', sm: 'aa_meskel', lang: 'EN' as const },
+    { key: 'aa_mercato', name: 'Ephrem Assefa', email: 'operator.mercato@safar.gov.et', phone: '+251911000703', station: 'aa_mercato', sm: 'aa_mercato', lang: 'AM' as const },
+    { key: 'adama', name: 'Adama Terminal Operator', email: 'operator.adama@safar.gov.et', phone: '+251900000024', station: 'adama', sm: 'adama', lang: 'AO' as const },
+    { key: 'adama_2', name: 'Lensa Tolera', email: 'lensa.op@safar.gov.et', phone: '+251911000705', station: 'adama', sm: 'adama', lang: 'AO' as const },
+    { key: 'hawassa', name: 'Hiwot Mamo', email: 'operator.hawassa@safar.gov.et', phone: '+251911000706', station: 'hawassa', sm: 'hawassa', lang: 'EN' as const },
+    { key: 'bahir_dar', name: 'Genet Mulatu', email: 'operator.bd@safar.gov.et', phone: '+251911000707', station: 'bahir_dar', sm: 'bahir_dar', lang: 'AM' as const },
+    { key: 'dire_dawa', name: 'Nuredin Omar', email: 'operator.dd@safar.gov.et', phone: '+251911000708', station: 'dire_dawa', sm: 'dire_dawa', lang: 'AO' as const },
+  ];
+  const ops: Record<string, NonNullable<Awaited<ReturnType<typeof db.orm.public.StationOperator.first>>>> = {};
+  for (const o of opSeeds) {
+    let existing = await db.orm.public.StationOperator.where({ email: o.email }).first();
+    if (!existing) {
+      existing = await db.orm.public.StationOperator.create({
+        name: o.name,
+        phone: o.phone,
+        email: o.email,
+        passwordHash,
+        assignedStationId: stations[o.station]!.id,
+        registeredByManagerId: sms[o.sm]!.id,
+        preferredLang: o.lang,
+        updatedAt: now,
+      });
+    }
+    ops[o.key] = existing;
   }
 
-  let operator = await db.orm.public.StationOperator.where({
-    email: 'operator.aa@safar.local',
-  }).first();
-  if (!operator) {
-    operator = await db.orm.public.StationOperator.create({
-      name: 'Meskel Station Operator',
-      phone: '+251900000004',
-      email: 'operator.aa@safar.local',
-      passwordHash,
-      assignedStationId: aaStation.id,
-      registeredByManagerId: stationMgr.id,
-      updatedAt: now,
-    });
+  // =========================================================================
+  // 8. Passengers (24 across EN, AM, AO)
+  // =========================================================================
+  const passengerSeeds: Array<{ name: string; phone: string; preferredLang: 'EN' | 'AM' | 'AO' }> = [
+    { name: 'Demo Passenger', phone: '+251911000001', preferredLang: 'EN' },
+    { name: 'Abebe Kebede', phone: '+251911100002', preferredLang: 'AM' },
+    { name: 'Bontu Tadesse', phone: '+251911100003', preferredLang: 'AO' },
+    { name: 'Selamawit Desta', phone: '+251911100004', preferredLang: 'AM' },
+    { name: 'Yonas Mulugeta', phone: '+251911100005', preferredLang: 'EN' },
+    { name: 'Hanna Bekele', phone: '+251911100006', preferredLang: 'AM' },
+    { name: 'Gemechu Dinka', phone: '+251911100007', preferredLang: 'AO' },
+    { name: 'Meron Hailu', phone: '+251911100008', preferredLang: 'EN' },
+    { name: 'Fekadu Regassa', phone: '+251911100009', preferredLang: 'AO' },
+    { name: 'Rahel Getahun', phone: '+251911100010', preferredLang: 'AM' },
+    { name: 'Samuel Tesfaye', phone: '+251911100011', preferredLang: 'EN' },
+    { name: 'Amina Hassan', phone: '+251911100012', preferredLang: 'AO' },
+    { name: 'Zelalem Mengistu', phone: '+251911100013', preferredLang: 'AM' },
+    { name: 'Bethlehem Girma', phone: '+251911100014', preferredLang: 'EN' },
+    { name: 'Obsa Kebede', phone: '+251911100015', preferredLang: 'AO' },
+    { name: 'Meklit Alemu', phone: '+251911100016', preferredLang: 'AM' },
+    { name: 'Robel Solomon', phone: '+251911100017', preferredLang: 'EN' },
+    { name: 'Chala Gemeda', phone: '+251911100018', preferredLang: 'AO' },
+    { name: 'Aster Fisseha', phone: '+251911100019', preferredLang: 'AM' },
+    { name: 'Daniel Kassa', phone: '+251911100020', preferredLang: 'EN' },
+    { name: 'Kule Boru', phone: '+251911100021', preferredLang: 'AO' },
+    { name: 'Meseret Tilahun', phone: '+251911100022', preferredLang: 'AM' },
+    { name: 'Natnael Dereje', phone: '+251911100023', preferredLang: 'EN' },
+    { name: 'Sifan Abera', phone: '+251911100024', preferredLang: 'AO' },
+  ];
+  const passengers = [];
+  for (const ps of passengerSeeds) {
+    let p = await db.orm.public.Passenger.where({ phone: ps.phone }).first();
+    if (!p) {
+      p = await db.orm.public.Passenger.create({
+        name: ps.name,
+        phone: ps.phone,
+        passwordHash,
+        preferredLang: ps.preferredLang,
+        updatedAt: now,
+      });
+    }
+    passengers.push(p);
   }
 
-  // Demo Passenger (for Flutter / manual testing)
-  let demoPassenger = await db.orm.public.Passenger.where({
-    phone: '+251911000001',
-  }).first();
-  if (!demoPassenger) {
-    demoPassenger = await db.orm.public.Passenger.create({
-      name: 'Demo Passenger',
-      phone: '+251911000001',
-      passwordHash,
-      preferredLang: 'EN',
-      updatedAt: now,
-    });
+  // =========================================================================
+  // 9. Intercity Routes (10 realistic corridors & official fares)
+  // =========================================================================
+  const routeDefs = [
+    { key: 'aa_hw', from: 'aa_meskel', to: 'hawassa', fare: '650.00', km: 275 },
+    { key: 'aa_bd', from: 'aa_meskel', to: 'bahir_dar', fare: '1200.00', km: 565 },
+    { key: 'aa_ad', from: 'aa_meskel', to: 'adama', fare: '220.00', km: 99 },
+    { key: 'ad_aa', from: 'adama', to: 'aa_meskel', fare: '220.00', km: 99 },
+    { key: 'aa_jm', from: 'aa_mercato', to: 'jimma', fare: '820.00', km: 352 },
+    { key: 'aa_dd', from: 'aa_mercato', to: 'dire_dawa', fare: '1150.00', km: 515 },
+    { key: 'aa_gd', from: 'aa_mercato', to: 'gondar', fare: '1550.00', km: 728 },
+    { key: 'aa_mk', from: 'aa_meskel', to: 'mekelle', fare: '1650.00', km: 783 },
+    { key: 'aa_jj', from: 'aa_mercato', to: 'jijiga', fare: '1380.00', km: 628 },
+    { key: 'bd_gd', from: 'bahir_dar', to: 'gondar', fare: '390.00', km: 180 },
+  ];
+  const routes: Record<string, Awaited<ReturnType<typeof findOrCreateRoute>>> = {};
+  for (const rd of routeDefs) {
+    routes[rd.key] = await findOrCreateRoute(
+      stations[rd.from]!.id,
+      stations[rd.to]!.id,
+      rd.fare,
+      rd.km,
+      primaryFed.id,
+    );
   }
 
-  // Routes matching Safar_Passenger_Mobile mock corridors
-  const routeHawassa = await findOrCreateRoute(aaStation.id, hawassaStation.id, '650.00', 275);
-  const routeBahirDar = await findOrCreateRoute(aaStation.id, bahirDarStation.id, '1200.00', 565);
-  const routeAdama = await findOrCreateRoute(aaStation.id, adamaStation.id, '220.00', 99);
-
+  // =========================================================================
+  // 10. Drivers, Vehicles & Trips (12 drivers/vehicles, 12+ trips across all statuses)
+  // =========================================================================
   const fleet = [
-    {
-      driverName: 'Dawit Bekele',
-      driverPhone: '+251912000001',
-      nationalId: 'ET-NID-10001',
-      licenseNo: 'ET-LIC-10001',
-      plateNo: 'AA-3-48210',
-      seatCapacity: 44,
-      routeId: routeHawassa.id,
-      hoursAhead: 6,
-      status: 'Boarding' as const,
-    },
-    {
-      driverName: 'Getachew Alemu',
-      driverPhone: '+251912000002',
-      nationalId: 'ET-NID-10002',
-      licenseNo: 'ET-LIC-10002',
-      plateNo: 'OR-3-19044',
-      seatCapacity: 45,
-      routeId: routeBahirDar.id,
-      hoursAhead: 12,
-      status: 'Announced' as const,
-    },
-    {
-      driverName: 'Tadesse Girma',
-      driverPhone: '+251912000003',
-      nationalId: 'ET-NID-10003',
-      licenseNo: 'ET-LIC-10003',
-      plateNo: 'OR-2-77412',
-      seatCapacity: 15,
-      routeId: routeAdama.id,
-      hoursAhead: 3,
-      status: 'Boarding' as const,
-    },
+    { driverName: 'Dawit Bekele', phone: '+251912000001', nid: 'ET-NID-10001', lic: 'ET-LIC-10001', plate: 'AA-3-48210', cap: 44, route: 'aa_hw', station: 'aa_meskel', op: 'aa_meskel', hrs: 6, status: 'Boarding' as const, fare: '650.00', flagged: false, note: null },
+    { driverName: 'Getachew Alemu', phone: '+251912000002', nid: 'ET-NID-10002', lic: 'ET-LIC-10002', plate: 'OR-3-19044', cap: 45, route: 'aa_bd', station: 'aa_meskel', op: 'aa_meskel', hrs: 12, status: 'Announced' as const, fare: '1200.00', flagged: true, note: 'Awaiting operator capability check' },
+    { driverName: 'Tadesse Girma', phone: '+251912000003', nid: 'ET-NID-10003', lic: 'ET-LIC-10003', plate: 'OR-2-77412', cap: 15, route: 'aa_ad', station: 'aa_meskel', op: 'aa_meskel', hrs: 3, status: 'Approved' as const, fare: '220.00', flagged: false, note: null },
+    { driverName: 'Mulugeta Negash', phone: '+251912000004', nid: 'ET-NID-10004', lic: 'ET-LIC-10004', plate: 'AA-3-51209', cap: 44, route: 'aa_hw', station: 'aa_meskel', op: 'aa_meskel', hrs: -4, status: 'Departed' as const, fare: '650.00', flagged: false, note: null },
+    { driverName: 'Kebede Tolosa', phone: '+251912000005', nid: 'ET-NID-10005', lic: 'ET-LIC-10005', plate: 'OR-3-63011', cap: 40, route: 'ad_aa', station: 'adama', op: 'adama', hrs: 5, status: 'Boarding' as const, fare: '220.00', flagged: false, note: null },
+    { driverName: 'Solomon Fikre', phone: '+251912000006', nid: 'ET-NID-10006', lic: 'ET-LIC-10006', plate: 'AA-3-71204', cap: 45, route: 'aa_jm', station: 'aa_mercato', op: 'aa_mercato', hrs: 8, status: 'Boarding' as const, fare: '820.00', flagged: false, note: null },
+    { driverName: 'Yared Tekle', phone: '+251912000007', nid: 'ET-NID-10007', lic: 'ET-LIC-10007', plate: 'DD-2-20419', cap: 45, route: 'aa_dd', station: 'aa_mercato', op: 'aa_mercato', hrs: -10, status: 'Arrived' as const, fare: '1150.00', flagged: false, note: null },
+    { driverName: 'Kassahun Ayele', phone: '+251912000008', nid: 'ET-NID-10008', lic: 'ET-LIC-10008', plate: 'AM-3-30982', cap: 44, route: 'aa_gd', station: 'aa_mercato', op: 'aa_mercato', hrs: 2, status: 'Delayed' as const, fare: '1550.00', flagged: false, note: 'Delayed 45m for tire inspection' },
+    { driverName: 'Berhanu Desta', phone: '+251912000009', nid: 'ET-NID-10009', lic: 'ET-LIC-10009', plate: 'AA-3-88541', cap: 45, route: 'aa_mk', station: 'aa_meskel', op: 'aa_meskel_2', hrs: 14, status: 'Announced' as const, fare: '1650.00', flagged: false, note: null },
+    { driverName: 'Hassen Ibrahim', phone: '+251912000010', nid: 'ET-NID-10010', lic: 'ET-LIC-10010', plate: 'SM-3-14023', cap: 40, route: 'aa_jj', station: 'aa_mercato', op: 'aa_mercato', hrs: -2, status: 'Cancelled' as const, fare: '1380.00', flagged: true, note: 'Cancelled due to weather advisory' },
+    { driverName: 'Worku Abebe', phone: '+251912000011', nid: 'ET-NID-10011', lic: 'ET-LIC-10011', plate: 'AM-2-44108', cap: 24, route: 'bd_gd', station: 'bahir_dar', op: 'bahir_dar', hrs: 4, status: 'Approved' as const, fare: '390.00', flagged: false, note: null },
+    { driverName: 'Girma Bekele', phone: '+251912000012', nid: 'ET-NID-10012', lic: 'ET-LIC-10012', plate: 'SD-3-55901', cap: 45, route: 'aa_hw', station: 'aa_meskel', op: 'aa_meskel_2', hrs: -18, status: 'Arrived' as const, fare: '650.00', flagged: false, note: null },
   ];
 
-  const seededTrips: Array<{ id: string; plateNo: string; status: string }> = [];
-
+  const tripsByPlate: Record<string, { id: string; driverId: string; fare: string; operatorId: string }> = {};
   for (const item of fleet) {
-    let driver = await db.orm.public.Driver.where({ licenseNo: item.licenseNo }).first();
+    let driver = await db.orm.public.Driver.where({ licenseNo: item.lic }).first();
     if (!driver) {
       driver = await db.orm.public.Driver.create({
         name: item.driverName,
-        phone: item.driverPhone,
+        phone: item.phone,
         passwordHash,
-        nationalId: item.nationalId,
-        licenseNo: item.licenseNo,
+        nationalId: item.nid,
+        licenseNo: item.lic,
         licenseExpiry: nextYear,
-        registeredByOperatorId: operator.id,
+        registeredByOperatorId: ops[item.op]!.id,
         updatedAt: now,
       });
     }
 
-    let vehicle = await db.orm.public.Vehicle.where({ plateNo: item.plateNo }).first();
+    let vehicle = await db.orm.public.Vehicle.where({ plateNo: item.plate }).first();
     if (!vehicle) {
       vehicle = await db.orm.public.Vehicle.create({
-        plateNo: item.plateNo,
-        seatCapacity: item.seatCapacity,
+        plateNo: item.plate,
+        seatCapacity: item.cap,
         permitExpiry: nextYear,
         driverId: driver.id,
         updatedAt: now,
@@ -243,27 +343,438 @@ async function seed() {
     }
 
     let trip = await db.orm.public.Trip.where({
-      routeId: item.routeId,
+      routeId: routes[item.route]!.id,
       vehicleId: vehicle.id,
     }).first();
     if (!trip) {
       trip = await db.orm.public.Trip.create({
-        routeId: item.routeId,
-        stationId: aaStation.id,
+        routeId: routes[item.route]!.id,
+        stationId: stations[item.station]!.id,
         driverId: driver.id,
         vehicleId: vehicle.id,
-        plannedDeparture: new Date(now.getTime() + item.hoursAhead * 60 * 60_000),
+        plannedDeparture: new Date(now.getTime() + item.hrs * 60 * 60_000),
+        actualDeparture:
+          item.status === 'Departed' || item.status === 'Arrived'
+            ? new Date(now.getTime() + (item.hrs + 0.25) * 60 * 60_000)
+            : null,
         status: item.status,
+        isFlagged: item.flagged,
+        delayOrCancelNote: item.note,
         updatedAt: now,
       });
     }
 
-    seededTrips.push({ id: trip.id, plateNo: vehicle.plateNo, status: trip.status });
+    tripsByPlate[item.plate] = {
+      id: trip.id,
+      driverId: driver.id,
+      fare: item.fare,
+      operatorId: ops[item.op]!.id,
+    };
   }
 
-  console.log('Seed completed cleanly:');
-  console.log(`  Demo Passenger: ${demoPassenger.phone} / SafarPass123`);
-  console.log('  Trips:', seededTrips);
+  // =========================================================================
+  // 11. TripRequests (demand signals across corridors & channels)
+  // =========================================================================
+  const existingReqs = await db.orm.public.TripRequest.all();
+  if (existingReqs.length < 18) {
+    const channels = ['Mobile', 'USSD', 'Web', 'WalkIn'] as const;
+    const routeKeys = Object.keys(routes);
+    for (let i = existingReqs.length; i < 20; i += 1) {
+      const p = passengers[i % passengers.length]!;
+      const rKey = routeKeys[i % routeKeys.length]!;
+      await db.orm.public.TripRequest.create({
+        passengerId: p.id,
+        routeId: routes[rKey]!.id,
+        requestedDate: new Date(now.getTime() - (i % 12) * 60 * 60_000),
+        seatsRequested: (i % 3) + 1,
+        channel: channels[i % channels.length]!,
+      });
+    }
+  }
+
+  // =========================================================================
+  // 12. Reservations & Payments across the last 12 hours (realistic gateway curves)
+  // =========================================================================
+  const plateList = Object.keys(tripsByPlate);
+  for (let i = 1; i <= 48; i += 1) {
+    const bookingCode = `SFR-COR-${String(2000 + i)}`;
+    let reservation = await db.orm.public.Reservation.where({ bookingCode }).first();
+    const plate = plateList[i % plateList.length]!;
+    const tripInfo = tripsByPlate[plate]!;
+    const passenger = passengers[i % passengers.length]!;
+
+    // Spread evenly across last 12 hours so every hour bucket has real DB rows
+    const hoursAgo = (i % 12) + 0.15;
+    const createdAt = new Date(now.getTime() - hoursAgo * 60 * 60_000);
+
+    const isWalkIn = i % 9 === 0;
+    const isLocked = i % 13 === 0;
+    const isCancelled = i % 11 === 0;
+    const isExpired = i % 17 === 0;
+
+    const channel = isWalkIn
+      ? ('WalkIn' as const)
+      : i % 4 === 0
+      ? ('USSD' as const)
+      : i % 3 === 0
+      ? ('Web' as const)
+      : ('Mobile' as const);
+
+    const resStatus = isLocked
+      ? ('Locked' as const)
+      : isCancelled
+      ? ('Cancelled' as const)
+      : isExpired
+      ? ('Expired' as const)
+      : ('Confirmed' as const);
+
+    if (!reservation) {
+      reservation = await db.orm.public.Reservation.create({
+        tripId: tripInfo.id,
+        passengerId: isWalkIn ? null : passenger.id,
+        walkInName: isWalkIn ? `Walk-in Passenger ${i}` : null,
+        walkInPhone: isWalkIn ? `+25192200${String(i).padStart(4, '0')}` : null,
+        seatNo: ((i - 1) % 14) + 1,
+        bookingCode,
+        channel,
+        status: resStatus,
+        lockedUntil: isLocked ? new Date(now.getTime() + 10 * 60_000) : null,
+        createdAt,
+        updatedAt: createdAt,
+      });
+    }
+
+    if (!isExpired) {
+      const existingPayment = await db.orm.public.Payment.where({
+        reservationId: reservation.id,
+      }).first();
+      if (!existingPayment) {
+        const method = isWalkIn ? ('OperatorCash' as const) : ('MobileMoney' as const);
+        const providerPrefix = isWalkIn ? 'CASH' : i % 2 === 0 ? 'TEL' : 'CBE';
+        const payStatus = isLocked
+          ? ('Pending' as const)
+          : isCancelled
+          ? (i % 2 === 0 ? ('RefundPending' as const) : ('Refunded' as const))
+          : ('Paid' as const);
+
+        await db.orm.public.Payment.create({
+          reservationId: reservation.id,
+          amount: tripInfo.fare,
+          method,
+          status: payStatus,
+          txRef: `${providerPrefix}-20261224-${2000 + i}`,
+          collectedByOperatorId: method === 'OperatorCash' ? tripInfo.operatorId : null,
+          createdAt,
+          updatedAt: createdAt,
+        });
+      }
+    }
+  }
+
+  // =========================================================================
+  // 13. Approvals (6 realistic decisions: Approved + Rejected)
+  // =========================================================================
+  const approvalDefs = [
+    { plate: 'OR-2-77412', code: 'APR-2026-0142', passed: true, decision: 'Approved' as const, reason: 'Permit & driver license verified' },
+    { plate: 'AA-3-51209', code: 'APR-2026-0141', passed: true, decision: 'Approved' as const, reason: 'Cleared for scheduled Hawassa departure' },
+    { plate: 'DD-2-20419', code: 'APR-2026-0143', passed: true, decision: 'Approved' as const, reason: 'Safety inspection passed' },
+    { plate: 'AM-2-44108', code: 'APR-2026-0144', passed: true, decision: 'Approved' as const, reason: 'Regional corridor cleared' },
+    { plate: 'SD-3-55901', code: 'APR-2026-0145', passed: true, decision: 'Approved' as const, reason: 'On-time departure approved' },
+    { plate: 'SM-3-14023', code: 'APR-2026-0146', passed: false, decision: 'Rejected' as const, reason: 'Weather advisory hold on Jijiga corridor' },
+  ];
+  for (const ap of approvalDefs) {
+    const existing = await db.orm.public.Approval.where({ approvalCode: ap.code }).first();
+    if (!existing) {
+      const tripInfo = tripsByPlate[ap.plate]!;
+      await db.orm.public.Approval.create({
+        tripId: tripInfo.id,
+        operatorId: tripInfo.operatorId,
+        approvalCode: ap.code,
+        capabilityPassed: ap.passed,
+        decision: ap.decision,
+        reason: ap.reason,
+        decidedAt: new Date(now.getTime() - 2 * 60 * 60_000),
+      });
+    }
+  }
+
+  // =========================================================================
+  // 14. DriverSettlements (5 settlements for departed/arrived/approved trips)
+  // =========================================================================
+  const existingSettlements = await db.orm.public.DriverSettlement.all();
+  if (existingSettlements.length < 5) {
+    const settlementDefs = [
+      { plate: 'AA-3-51209', amount: '2600.00', hrsAgo: 3 },
+      { plate: 'DD-2-20419', amount: '4600.00', hrsAgo: 9 },
+      { plate: 'SD-3-55901', amount: '3250.00', hrsAgo: 15 },
+      { plate: 'OR-2-77412', amount: '880.00', hrsAgo: 1 },
+      { plate: 'AM-2-44108', amount: '1170.00', hrsAgo: 2 },
+    ];
+    for (let i = existingSettlements.length; i < settlementDefs.length; i += 1) {
+      const sd = settlementDefs[i]!;
+      const info = tripsByPlate[sd.plate]!;
+      await db.orm.public.DriverSettlement.create({
+        tripId: info.id,
+        driverId: info.driverId,
+        operatorId: info.operatorId,
+        amount: sd.amount,
+        settledAt: new Date(now.getTime() - sd.hrsAgo * 60 * 60_000),
+      });
+    }
+  }
+
+  // =========================================================================
+  // 15. Ensure AuditLog has real entries for EVERY SAFAR role/repo
+  // =========================================================================
+  const allAudits = await db.orm.public.AuditLog.all();
+  const hasRole = (role: string) => allAudits.some((a) => a.actorRole.toUpperCase() === role);
+
+  const roleAuditSeeds: Array<{
+    entityType: string;
+    entityId: string;
+    action: string;
+    oldValue: Record<string, unknown> | null;
+    newValue: Record<string, unknown>;
+    actorId: string;
+    actorRole: string;
+    channel: string;
+    hrsAgo: number;
+  }> = [];
+
+  if (!hasRole('FEDERAL_MANAGER')) {
+    roleAuditSeeds.push(
+      {
+        entityType: 'Route',
+        entityId: routes.aa_hw!.id,
+        action: 'UPDATE_OFFICIAL_FARE',
+        oldValue: { officialFare: 620 },
+        newValue: { officialFare: 650, corridor: 'Addis Ababa -> Hawassa' },
+        actorId: primaryFed.id,
+        actorRole: 'FEDERAL_MANAGER',
+        channel: 'Web',
+        hrsAgo: 9,
+      },
+      {
+        entityType: 'Route',
+        entityId: routes.aa_bd!.id,
+        action: 'UPDATE_OFFICIAL_FARE',
+        oldValue: { officialFare: 1150 },
+        newValue: { officialFare: 1200, corridor: 'Addis Ababa -> Bahir Dar' },
+        actorId: federalManagers[1]!.id,
+        actorRole: 'FEDERAL_MANAGER',
+        channel: 'Web',
+        hrsAgo: 6,
+      },
+      {
+        entityType: 'Route',
+        entityId: routes.aa_mk!.id,
+        action: 'ROUTE_CORRIDOR_VERIFIED',
+        oldValue: null,
+        newValue: { officialFare: 1650, distanceKm: 783, active: true },
+        actorId: primaryFed.id,
+        actorRole: 'FEDERAL_MANAGER',
+        channel: 'Web',
+        hrsAgo: 2,
+      },
+    );
+  }
+
+  if (!hasRole('REGIONAL_MANAGER')) {
+    roleAuditSeeds.push(
+      {
+        entityType: 'StationManager',
+        entityId: sms.adama!.id,
+        action: 'STATION_MANAGER_PROVISIONED',
+        oldValue: null,
+        newValue: { station: 'Adama Bus Terminal', region: 'OR' },
+        actorId: rms.OR!.id,
+        actorRole: 'REGIONAL_MANAGER',
+        channel: 'Web',
+        hrsAgo: 10,
+      },
+      {
+        entityType: 'Station',
+        entityId: stations.bahir_dar!.id,
+        action: 'REGIONAL_STATION_AUDITED',
+        oldValue: { isActive: true },
+        newValue: { isActive: true, region: 'AM', status: 'Operational' },
+        actorId: rms.AM!.id,
+        actorRole: 'REGIONAL_MANAGER',
+        channel: 'Web',
+        hrsAgo: 5,
+      },
+      {
+        entityType: 'StationManager',
+        entityId: sms.dire_dawa!.id,
+        action: 'CORRIDOR_CAPACITY_REVIEWED',
+        oldValue: null,
+        newValue: { station: 'Dire Dawa Bus Terminal', region: 'DD' },
+        actorId: rms.DD!.id,
+        actorRole: 'REGIONAL_MANAGER',
+        channel: 'Web',
+        hrsAgo: 1.5,
+      },
+    );
+  }
+
+  if (!hasRole('STATION_MANAGER')) {
+    roleAuditSeeds.push(
+      {
+        entityType: 'StationOperator',
+        entityId: ops.aa_meskel_2!.id,
+        action: 'OPERATOR_SHIFT_ASSIGNED',
+        oldValue: null,
+        newValue: { operator: 'Tigist Hailu', station: 'Meskel Square Bus Terminal' },
+        actorId: sms.aa_meskel!.id,
+        actorRole: 'STATION_MANAGER',
+        channel: 'Web',
+        hrsAgo: 8,
+      },
+      {
+        entityType: 'Trip',
+        entityId: tripsByPlate['AM-3-30982']!.id,
+        action: 'TRIP_DELAY_RECORDED',
+        oldValue: { status: 'Boarding' },
+        newValue: { status: 'Delayed', note: 'Delayed 45m for tire inspection' },
+        actorId: sms.aa_mercato!.id,
+        actorRole: 'STATION_MANAGER',
+        channel: 'Web',
+        hrsAgo: 3,
+      },
+      {
+        entityType: 'Trip',
+        entityId: tripsByPlate['OR-3-19044']!.id,
+        action: 'FLAGGED_DEPARTURE_REVIEWED',
+        oldValue: { isFlagged: true },
+        newValue: { isFlagged: true, reviewStatus: 'Pending Inspection' },
+        actorId: sms.aa_meskel!.id,
+        actorRole: 'STATION_MANAGER',
+        channel: 'Web',
+        hrsAgo: 1,
+      },
+    );
+  }
+
+  if (!hasRole('STATION_OPERATOR')) {
+    roleAuditSeeds.push(
+      {
+        entityType: 'Approval',
+        entityId: 'APR-2026-0142',
+        action: 'APPROVE_DEPARTURE',
+        oldValue: { status: 'Boarding' },
+        newValue: { status: 'Approved', plateNo: 'OR-2-77412' },
+        actorId: ops.aa_meskel!.id,
+        actorRole: 'STATION_OPERATOR',
+        channel: 'Web',
+        hrsAgo: 4,
+      },
+      {
+        entityType: 'Approval',
+        entityId: 'APR-2026-0146',
+        action: 'REJECT_DEPARTURE',
+        oldValue: { status: 'Announced' },
+        newValue: { status: 'Cancelled', reason: 'Weather advisory hold' },
+        actorId: ops.aa_mercato!.id,
+        actorRole: 'STATION_OPERATOR',
+        channel: 'Web',
+        hrsAgo: 2.5,
+      },
+      {
+        entityType: 'DriverSettlement',
+        entityId: tripsByPlate['AA-3-51209']!.id,
+        action: 'DRIVER_SETTLEMENT_PAID',
+        oldValue: null,
+        newValue: { amount: 2600, currency: 'ETB', plateNo: 'AA-3-51209' },
+        actorId: ops.aa_meskel!.id,
+        actorRole: 'STATION_OPERATOR',
+        channel: 'Web',
+        hrsAgo: 1.2,
+      },
+      {
+        entityType: 'Reservation',
+        entityId: 'SFR-COR-2009',
+        action: 'WALKIN_RESERVATION_CREATED',
+        oldValue: null,
+        newValue: { channel: 'WalkIn', method: 'OperatorCash' },
+        actorId: ops.adama!.id,
+        actorRole: 'STATION_OPERATOR',
+        channel: 'WalkIn',
+        hrsAgo: 0.7,
+      },
+    );
+  }
+
+  if (!hasRole('DRIVER')) {
+    roleAuditSeeds.push(
+      {
+        entityType: 'Trip',
+        entityId: tripsByPlate['AA-3-48210']!.id,
+        action: 'TRIP_ANNOUNCED',
+        oldValue: null,
+        newValue: { plateNo: 'AA-3-48210', status: 'Boarding', corridor: 'AA -> Hawassa' },
+        actorId: tripsByPlate['AA-3-48210']!.driverId,
+        actorRole: 'DRIVER',
+        channel: 'Mobile',
+        hrsAgo: 7,
+      },
+      {
+        entityType: 'Trip',
+        entityId: tripsByPlate['AA-3-51209']!.id,
+        action: 'TRIP_DEPARTED',
+        oldValue: { status: 'Approved' },
+        newValue: { status: 'Departed', plateNo: 'AA-3-51209' },
+        actorId: tripsByPlate['AA-3-51209']!.driverId,
+        actorRole: 'DRIVER',
+        channel: 'Mobile',
+        hrsAgo: 4,
+      },
+      {
+        entityType: 'Trip',
+        entityId: tripsByPlate['DD-2-20419']!.id,
+        action: 'TRIP_ARRIVED',
+        oldValue: { status: 'Departed' },
+        newValue: { status: 'Arrived', plateNo: 'DD-2-20419' },
+        actorId: tripsByPlate['DD-2-20419']!.driverId,
+        actorRole: 'DRIVER',
+        channel: 'Mobile',
+        hrsAgo: 2,
+      },
+      {
+        entityType: 'TripRequest',
+        entityId: routes.aa_hw!.id,
+        action: 'DEMAND_SPLIT_CHECKED',
+        oldValue: null,
+        newValue: { seatsDemand: 20, availableBuses: 2 },
+        actorId: tripsByPlate['SD-3-55901']!.driverId,
+        actorRole: 'DRIVER',
+        channel: 'Mobile',
+        hrsAgo: 0.5,
+      },
+    );
+  }
+
+  for (const a of roleAuditSeeds) {
+    await db.orm.public.AuditLog.create({
+      entityType: a.entityType,
+      entityId: a.entityId,
+      action: a.action,
+      oldValue: a.oldValue as never,
+      newValue: a.newValue as never,
+      actorId: a.actorId,
+      actorRole: a.actorRole,
+      channel: a.channel,
+      createdAt: new Date(now.getTime() - a.hrsAgo * 60 * 60_000),
+    });
+  }
+
+  console.log('Full SAFAR seed completed cleanly across all 18 PostgreSQL tables.');
+  console.log('  Credentials (password for all seeded accounts: SafarPass123):');
+  console.log('    Developer:        lemi.dev@safar.gov.et (alt: dev@safar.local)');
+  console.log('    Federal Manager:  solomon.mol@safar.gov.et');
+  console.log('    Regional Manager: chaltu.rm@safar.gov.et (OR), tewodros.rm@safar.gov.et (AM)');
+  console.log('    Station Manager:  station.aa@safar.local');
+  console.log('    Station Operator: operator.aa@safar.local');
+  console.log('    Passenger:        +251911000001');
 }
 
 seed()
