@@ -7,6 +7,7 @@ import {
   getRecentSimulatedSms,
 } from '../../src/adapters/ussdSms.adapter.js';
 import { db } from '../../src/config/db.js';
+import { env } from '../../src/config/env.js';
 import { signAccessToken } from '../../src/utils/jwt.js';
 import {
   apiRequest,
@@ -19,10 +20,13 @@ import {
 let fx: DriverTestFixtures;
 let driverToken = '';
 let announcedTripId = '';
+let ussdHeaders: Record<string, string> = {};
 
 describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD', () => {
   before(async () => {
     clearRecentSimulatedSms();
+    assert.ok(env.USSD_GATEWAY_SECRET, 'USSD_GATEWAY_SECRET must be set for tests');
+    ussdHeaders = { 'X-USSD-Gateway-Secret': env.USSD_GATEWAY_SECRET };
     fx = await createDriverTestFixtures();
     driverToken = signAccessToken({
       sub: fx.driverId,
@@ -247,6 +251,7 @@ describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD
       'POST',
       '/api/ussd/session',
       {
+        headers: ussdHeaders,
         body: {
           sessionId: `ussd-${fx.tag}-1`,
           phoneNumber: fx.driverPhone,
@@ -264,6 +269,7 @@ describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD
       'POST',
       '/api/ussd/session',
       {
+        headers: ussdHeaders,
         body: {
           sessionId: `ussd-${fx.tag}-2`,
           phoneNumber: fx.driverPhone,
@@ -281,6 +287,7 @@ describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD
       'POST',
       '/api/ussd/session',
       {
+        headers: ussdHeaders,
         body: {
           sessionId: `ussd-${fx.tag}-3`,
           phoneNumber: fx.driverPhone,

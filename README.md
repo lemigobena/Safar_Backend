@@ -15,4 +15,8 @@ Generate a unique value for each variable with:
 openssl rand -hex 32
 ```
 
-Add both values to your local `.env` (see `.env.example`) or export them in the environment before starting the server or running `docker compose`. Test runs via `npm test` automatically generate random values per run via `tests/setup-env.mjs` when these variables are unset.
+Add both values to your local `.env` (see `.env.example`) or export them in the environment before starting the server or running `docker compose`. Test runs via `npm test` automatically generate random values per run via `tests/setup-env.mjs` when these variables are unset. Test files run one at a time because they share a database.
+
+### Optional Environment Variables
+
+- `USSD_GATEWAY_SECRET` — shared secret expected in the `X-USSD-Gateway-Secret` header on the USSD gateway endpoints (`POST /api/ussd`, `POST /api/ussd/session`, `POST /api/ussd/842`). Leave unset or empty to keep those endpoints disabled (`503 USSD_GATEWAY_DISABLED`); when set, it must be at least 32 characters (missing or wrong headers return `401 USSD_GATEWAY_UNAUTHORIZED`). Generate a value with `openssl rand -hex 32`. Signed-in drivers can also use `POST /api/ussd/simulator` with a Bearer token (no `phoneNumber` in the body). Test runs generate a random `USSD_GATEWAY_SECRET` via `tests/setup-env.mjs` when unset.
