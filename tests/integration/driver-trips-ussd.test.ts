@@ -146,7 +146,7 @@ describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD
       tripId: announcedTripId,
       driverId: fx.driverId,
       operatorId: fx.operatorId,
-      amount: '1170.00',
+      amount: '1300.00',
       settledAt: now,
     });
 
@@ -172,10 +172,10 @@ describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD
         grossFaresEtb: number;
         mobileMoneyEtb: number;
         walkInCashEtb: number;
-        stationFeeEtb: number;
         netDriverPayoutEtb: number;
         cashHandoverEtb: number;
         settlementStatus: string;
+        [key: string]: unknown;
       };
     }>(fx.baseUrl, 'GET', `/api/drivers/trips/${announcedTripId}/settlement`, {
       token: driverToken,
@@ -185,10 +185,13 @@ describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD
     assert.equal(settleRes.body.data.settlement.grossFaresEtb, 1300);
     assert.equal(settleRes.body.data.settlement.mobileMoneyEtb, 650);
     assert.equal(settleRes.body.data.settlement.walkInCashEtb, 650);
-    assert.equal(settleRes.body.data.settlement.stationFeeEtb, 130);
-    assert.equal(settleRes.body.data.settlement.netDriverPayoutEtb, 1170);
-    assert.equal(settleRes.body.data.settlement.cashHandoverEtb, 520);
+    assert.equal(settleRes.body.data.settlement.netDriverPayoutEtb, 1300);
+    assert.equal(settleRes.body.data.settlement.cashHandoverEtb, 650);
     assert.equal(settleRes.body.data.settlement.settlementStatus, 'SETTLED');
+    assert.equal(
+      Object.keys(settleRes.body.data.settlement).some((key) => key.startsWith('stationFee')),
+      false,
+    );
   });
 
   it('reports delay and cancellation with RefundPending updates and localized SMS alerts', async () => {

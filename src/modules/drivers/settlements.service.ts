@@ -1,8 +1,6 @@
 import { db } from '../../config/db.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
 
-const STATION_MOL_FEE_RATE = 0.1;
-
 export interface TripSettlementLedger {
   tripId: string;
   origin: string;
@@ -19,8 +17,6 @@ export interface TripSettlementLedger {
   mobileMoneyEtb: number;
   walkInCashPax: number;
   walkInCashEtb: number;
-  stationFeeRate: number;
-  stationFeeEtb: number;
   netDriverPayoutEtb: number;
   cashHandoverEtb: number;
   settlementStatus: 'SETTLED' | 'PENDING';
@@ -95,9 +91,8 @@ function buildTripSettlementLedger(trip: {
   }
 
   const grossFaresEtb = roundEtb(mobileMoneyEtb + walkInCashEtb);
-  const stationFeeEtb = roundEtb(grossFaresEtb * STATION_MOL_FEE_RATE);
-  const netDriverPayoutEtb = roundEtb(grossFaresEtb - stationFeeEtb);
-  const cashHandoverEtb = roundEtb(walkInCashEtb - stationFeeEtb);
+  const netDriverPayoutEtb = grossFaresEtb;
+  const cashHandoverEtb = roundEtb(walkInCashEtb);
 
   const sortedSettlements = [...trip.settlements].sort(
     (a, b) => b.settledAt.getTime() - a.settledAt.getTime(),
@@ -120,8 +115,6 @@ function buildTripSettlementLedger(trip: {
     mobileMoneyEtb: roundEtb(mobileMoneyEtb),
     walkInCashPax,
     walkInCashEtb: roundEtb(walkInCashEtb),
-    stationFeeRate: STATION_MOL_FEE_RATE,
-    stationFeeEtb,
     netDriverPayoutEtb,
     cashHandoverEtb,
     settlementStatus: latestSettlement ? 'SETTLED' : 'PENDING',

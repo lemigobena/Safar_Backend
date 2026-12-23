@@ -334,7 +334,7 @@ async function seedDriverDemo() {
       tripId: trip.id,
       driverId: driver.id,
       operatorId: operator.id,
-      amount: '1170.00',
+      amount: '1300.00',
       settledAt: now,
     });
   }
