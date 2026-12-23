@@ -195,6 +195,17 @@ describe('Ethiopian Time (EAT / UTC+3) Integration', () => {
     const dayBefore = '2030-12-26';
     const plannedDep = ethiopianDateHourToInstant(tripDate, 1, 30);
 
+    // Licence and permit must be valid on the day of the trip.
+    const validUntil = new Date('2031-06-01T00:00:00.000Z');
+    await db.orm.public.Driver.where({ id: fx.driverId }).update({
+      licenseExpiry: validUntil,
+      updatedAt: new Date(),
+    });
+    await db.orm.public.Vehicle.where({ id: fx.vehicleId }).update({
+      permitExpiry: validUntil,
+      updatedAt: new Date(),
+    });
+
     const createRes = await apiRequest<{
       trip: { id: string; plannedDeparture: string };
     }>(fx.baseUrl, 'POST', '/api/trips', {

@@ -42,6 +42,8 @@ const envSchema = z.object({
   LOGIN_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   LOGIN_RATE_LIMIT_PER_IP_PHONE: z.coerce.number().int().positive().default(10),
   LOGIN_RATE_LIMIT_PER_IP: z.coerce.number().int().positive().default(100),
+  TRIP_AVERAGE_SPEED_KMH: z.coerce.number().positive().default(50),
+  TRIP_DEFAULT_DURATION_MINUTES: z.coerce.number().int().positive().default(240),
 });
 
 const parsed = envSchema.safeParse(process.env);

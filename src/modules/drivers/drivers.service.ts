@@ -78,9 +78,7 @@ export async function getDriverMe(driverId: string) {
 
   const vehicles = await getDriverVehicles(driverId);
   const isLicenseValid = driver.licenseExpiry.getTime() > now;
-  const hasValidVehicle = vehicles.some(
-    (v) => v.isPermitValid && v.complianceStatus === 'VERIFIED',
-  );
+  const hasValidVehicle = vehicles.some((v) => v.isPermitValid);
 
   const complianceErrors: Array<{ code: string; message: string }> = [];
   if (!driver.isActive) {
@@ -103,8 +101,7 @@ export async function getDriverMe(driverId: string) {
   } else if (!hasValidVehicle) {
     complianceErrors.push({
       code: 'VEHICLE_COMPLIANCE_BLOCKED',
-      message:
-        'Vehicle operating permit or APR capability check requires Station Operator renewal.',
+      message: 'Vehicle operating permit has expired and requires Station Operator renewal.',
     });
   }
 
