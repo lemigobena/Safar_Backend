@@ -31,6 +31,8 @@ services:
     environment:
       PORT: ${PORT:-3000}
       DATABASE_URL: postgresql://${POSTGRES_USER:-safar}:${POSTGRES_PASSWORD:-safar}@db:5432/${POSTGRES_DB:-safar}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in your environment or .env file}
+      QR_SIGNING_SECRET: ${QR_SIGNING_SECRET:?QR_SIGNING_SECRET must be set in your environment or .env file}
     volumes:
       - .:/app
       - /app/node_modules
