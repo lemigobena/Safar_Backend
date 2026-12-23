@@ -9,6 +9,17 @@ export interface EndpointMetricSummary {
   lastStatus: number;
 }
 
+export interface RequestLogItem {
+  id: string;
+  timestamp: string;
+  method: string;
+  path: string;
+  routeGroup: string;
+  status: number;
+  latencyMs: number;
+  level: 'INFO' | 'WARN' | 'ERROR';
+}
+
 interface InternalMetricBucket {
   requestCount: number;
   errorCount: number;
@@ -17,8 +28,11 @@ interface InternalMetricBucket {
   lastStatus: number;
 }
 
+const MAX_RECENT_LOGS = 150;
 const routeBuckets = new Map<string, InternalMetricBucket>();
+const recentRequestLogs: RequestLogItem[] = [];
 const processStartedAt = Date.now();
+let reqSeq = 0;
 
 function normalizeRouteGroup(path: string): string {
   const clean = path.split('?')[0] ?? '/';
@@ -36,7 +50,8 @@ export const requestMetricsMiddleware: RequestHandler = (req, res, next) => {
   res.on('finish', () => {
     const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
     const roundedMs = Math.max(1, Math.round(elapsedMs * 10) / 10);
-    const group = normalizeRouteGroup(req.originalUrl || req.path);
+    const fullPath = req.originalUrl || req.path;
+    const group = normalizeRouteGroup(fullPath);
 
     const existing = routeBuckets.get(group) ?? {
       requestCount: 0,
@@ -55,10 +70,32 @@ export const requestMetricsMiddleware: RequestHandler = (req, res, next) => {
     existing.lastStatus = res.statusCode;
 
     routeBuckets.set(group, existing);
+
+    reqSeq += 1;
+    const level: RequestLogItem['level'] =
+      res.statusCode >= 500 ? 'ERROR' : res.statusCode >= 400 ? 'WARN' : 'INFO';
+    recentRequestLogs.push({
+      id: `req-${reqSeq}-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      method: req.method,
+      path: fullPath,
+      routeGroup: group,
+      status: res.statusCode,
+      latencyMs: roundedMs,
+      level,
+    });
+    if (recentRequestLogs.length > MAX_RECENT_LOGS) {
+      recentRequestLogs.splice(0, recentRequestLogs.length - MAX_RECENT_LOGS);
+    }
   });
 
   next();
 };
+
+export function getRecentRequestLogs(limit = 100): RequestLogItem[] {
+  const take = Math.max(1, Math.min(MAX_RECENT_LOGS, limit));
+  return recentRequestLogs.slice(-take);
+}
 
 export function getApiLatencyMetrics(): {
   uptimeSeconds: number;
