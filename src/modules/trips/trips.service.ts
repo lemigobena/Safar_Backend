@@ -135,41 +135,65 @@ export interface DriverTripSummaryView {
   channelSync: readonly ['Web', 'Mobile', 'USSD'];
 }
 
+const LIST_RESERVATION_STATUSES: readonly Models.public_Reservation['status'][] = [
+  'Confirmed',
+  'Locked',
+];
+
 export async function listDriverTrips(driverId: string, query: DriverTripsQueryInput) {
   const now = Date.now();
-  let dayStart: number | null = null;
-  let dayEnd: number | null = null;
-  if (query.date) {
-    const bounds = getEthiopianDayBounds(query.date);
-    dayStart = bounds.start.getTime();
-    dayEnd = bounds.end.getTime();
-  }
+  const dayBounds = query.date ? getEthiopianDayBounds(query.date) : null;
 
-  const trips = await db.orm.public.Trip.where({ driverId })
+  const baseQuery = db.orm.public.Trip.where({
+    driverId,
+    ...(query.status ? { status: query.status } : {}),
+  });
+
+  const filteredQuery = (() => {
+    if (!dayBounds) return baseQuery;
+    const { start, end } = dayBounds;
+    return baseQuery
+      .where((t) => t.plannedDeparture.gte(start))
+      .where((t) => t.plannedDeparture.lt(end));
+  })();
+
+  const trips = await filteredQuery
     .include('route', (r) => r.include('originStation').include('destinationStation'))
     .include('station')
     .include('vehicle')
-    .include('reservations')
+    .include('reservations', (res) =>
+      res.where((r) => r.status.in(LIST_RESERVATION_STATUSES)),
+    )
     .include('approval')
     .orderBy((t) => t.plannedDeparture.desc())
+    .orderBy((t) => t.id.asc())
     .all();
 
   const matchingTrips = trips.filter((trip) => {
-    if (query.status && trip.status !== query.status) return false;
-    const depTs = trip.plannedDeparture.getTime();
-    if (dayStart !== null && dayEnd !== null && (depTs < dayStart || depTs >= dayEnd)) {
-      return false;
-    }
     const route = trip.route;
     const vehicle = trip.vehicle;
     const station = trip.station;
     return Boolean(route && vehicle && station && route.originStation && route.destinationStation);
   });
 
-  const delayTotals = await getTripDelayTotalsMap(matchingTrips.map((t) => t.id));
+  matchingTrips.sort((a, b) => {
+    const depDiff = b.plannedDeparture.getTime() - a.plannedDeparture.getTime();
+    if (depDiff !== 0) return depDiff;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+
+  const offset = query.offset ?? 0;
+  const pagedTrips =
+    query.limit !== undefined
+      ? matchingTrips.slice(offset, offset + query.limit)
+      : offset > 0
+        ? matchingTrips.slice(offset)
+        : matchingTrips;
+
+  const delayTotals = await getTripDelayTotalsMap(pagedTrips.map((t) => t.id));
   const items: DriverTripSummaryView[] = [];
 
-  for (const trip of matchingTrips) {
+  for (const trip of pagedTrips) {
     const route = trip.route;
     const vehicle = trip.vehicle;
     const station = trip.station;

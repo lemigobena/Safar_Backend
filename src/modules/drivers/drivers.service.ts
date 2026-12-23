@@ -1,4 +1,5 @@
 import { db } from '../../config/db.js';
+import type { Models } from '../../generated/prisma/contract.d.js';
 import {
   getEthiopianDate,
   getEthiopianDayBounds,
@@ -10,7 +11,17 @@ import { toSafeDriver } from '../auth/auth.service.js';
 import { getDriverVehicles } from '../vehicles/vehicles.service.js';
 import type { DemandQueryInput } from './drivers.schema.js';
 
-const DEMAND_TRIP_EXCLUDED_STATUSES = new Set(['Cancelled', 'Rejected', 'Arrived', 'Departed']);
+const DEMAND_TRIP_INCLUDED_STATUSES: readonly Models.public_Trip['status'][] = [
+  'Announced',
+  'Boarding',
+  'Approved',
+  'Delayed',
+];
+
+const DEMAND_RESERVATION_STATUSES: readonly Models.public_Reservation['status'][] = [
+  'Confirmed',
+  'Locked',
+];
 
 export interface DemandTimeSlot {
   windowKey: string;
@@ -139,27 +150,70 @@ export async function getDriverDemand(query: DemandQueryInput) {
   const now = nowDate.getTime();
   const { date, start, end } = getDemandDayBounds(query.date, nowDate);
 
-  const routes = await db.orm.public.Route.where({ isActive: true })
-    .include('originStation')
-    .include('destinationStation')
-    .all();
+  const loadAllActiveRoutes = () =>
+    db.orm.public.Route.where({ isActive: true })
+      .include('originStation')
+      .include('destinationStation')
+      .all();
 
-  const routeById = new Map(routes.map((r) => [r.id, r]));
+  let routes: Awaited<ReturnType<typeof loadAllActiveRoutes>>;
+  let candidateRoutes: typeof routes;
+
+  if (query.routeId) {
+    const selected = await db.orm.public.Route.where({
+      id: query.routeId,
+      isActive: true,
+    })
+      .include('originStation')
+      .include('destinationStation')
+      .first();
+
+    if (!selected) {
+      throw Errors.notFound('ROUTE_NOT_FOUND', 'Selected route not found or inactive');
+    }
+
+    const reverseRoute = await db.orm.public.Route.where({
+      originStationId: selected.destinationStationId,
+      destinationStationId: selected.originStationId,
+      isActive: true,
+    })
+      .include('originStation')
+      .include('destinationStation')
+      .first();
+
+    routes =
+      reverseRoute && reverseRoute.id !== selected.id
+        ? [selected, reverseRoute]
+        : [selected];
+    candidateRoutes = [selected];
+  } else {
+    routes = await loadAllActiveRoutes();
+    candidateRoutes = routes;
+  }
+
   const routeByPair = new Map(
     routes.map((r) => [`${r.originStationId}->${r.destinationStationId}`, r]),
   );
 
-  let candidateRoutes = routes;
-  if (query.routeId) {
-    const selected = routeById.get(query.routeId);
-    if (!selected) {
-      throw Errors.notFound('ROUTE_NOT_FOUND', 'Selected route not found or inactive');
-    }
-    candidateRoutes = [selected];
-  }
+  const wantedRouteIds = routes.map((r) => r.id);
 
-  const trips = await db.orm.public.Trip.include('reservations').all();
-  const tripRequests = await db.orm.public.TripRequest.all();
+  const [trips, tripRequests] =
+    wantedRouteIds.length === 0
+      ? [[], []]
+      : await Promise.all([
+          db.orm.public.Trip.where((t) => t.status.in(DEMAND_TRIP_INCLUDED_STATUSES))
+            .where((t) => t.routeId.in(wantedRouteIds))
+            .where((t) => t.plannedDeparture.gte(start))
+            .where((t) => t.plannedDeparture.lt(end))
+            .include('reservations', (res) =>
+              res.where((r) => r.status.in(DEMAND_RESERVATION_STATUSES)),
+            )
+            .all(),
+          db.orm.public.TripRequest.where((req) => req.routeId.in(wantedRouteIds))
+            .where((req) => req.requestedDate.gte(start))
+            .where((req) => req.requestedDate.lt(end))
+            .all(),
+        ]);
 
   type RouteMetrics = {
     reservedSeats: number;
@@ -207,9 +261,6 @@ export async function getDriverDemand(query: DemandQueryInput) {
   };
 
   for (const trip of trips) {
-    if (DEMAND_TRIP_EXCLUDED_STATUSES.has(trip.status)) continue;
-    const depTs = trip.plannedDeparture.getTime();
-    if (depTs < start.getTime() || depTs >= end.getTime()) continue;
     if (!matchesWindowFilter(trip.plannedDeparture, query.window)) continue;
 
     let activeSeats = 0;
@@ -232,8 +283,6 @@ export async function getDriverDemand(query: DemandQueryInput) {
   }
 
   for (const req of tripRequests) {
-    const reqTs = req.requestedDate.getTime();
-    if (reqTs < start.getTime() || reqTs >= end.getTime()) continue;
     if (!matchesWindowFilter(req.requestedDate, query.window)) continue;
 
     const metrics = ensureRouteMetrics(req.routeId);

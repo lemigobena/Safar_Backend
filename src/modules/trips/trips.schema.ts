@@ -25,6 +25,17 @@ export const driverTripsQuerySchema = z.object({
       message: 'date must be a valid calendar date',
     })
     .optional(),
+  limit: z.coerce
+    .number()
+    .int('limit must be an integer')
+    .min(1, 'limit must be at least 1')
+    .max(200, 'limit must be at most 200')
+    .optional(),
+  offset: z.coerce
+    .number()
+    .int('offset must be an integer')
+    .min(0, 'offset must be at least 0')
+    .optional(),
 });
 
 export const announceTripSchema = z

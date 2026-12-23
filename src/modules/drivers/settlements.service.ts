@@ -1,5 +1,15 @@
 import { db } from '../../config/db.js';
+import type { Models } from '../../generated/prisma/contract.d.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
+
+const SETTLEMENT_ACTIVE_TRIP_STATUSES: readonly Models.public_Trip['status'][] = [
+  'Announced',
+  'Boarding',
+  'Approved',
+  'Departed',
+  'Arrived',
+  'Delayed',
+];
 
 export interface TripSettlementLedger {
   tripId: string;
@@ -12,6 +22,7 @@ export interface TripSettlementLedger {
   tripStatus: string;
   officialFareEtb: number;
   paidPassengers: number;
+  unpaidPassengers: number;
   grossFaresEtb: number;
   mobileMoneyPax: number;
   mobileMoneyEtb: number;
@@ -19,7 +30,9 @@ export interface TripSettlementLedger {
   walkInCashEtb: number;
   netDriverPayoutEtb: number;
   cashHandoverEtb: number;
-  settlementStatus: 'SETTLED' | 'PENDING';
+  settledTotalEtb: number;
+  outstandingEtb: number;
+  settlementStatus: 'SETTLED' | 'PARTIAL' | 'PENDING';
   settlement: {
     id: string;
     settledAmountEtb: number;
@@ -28,8 +41,12 @@ export interface TripSettlementLedger {
   } | null;
 }
 
-function roundEtb(value: number): number {
-  return Math.round(value * 100) / 100;
+function toCents(etb: number): number {
+  return Math.round(etb * 100);
+}
+
+function fromCents(cents: number): number {
+  return cents / 100;
 }
 
 function buildTripSettlementLedger(trip: {
@@ -45,7 +62,6 @@ function buildTripSettlementLedger(trip: {
   vehicle: { plateNo: string } | null;
   reservations: Array<{
     status: string;
-    channel: string;
     payment: {
       amount: string | number | { toString(): string };
       method: string;
@@ -68,37 +84,64 @@ function buildTripSettlementLedger(trip: {
 
   const officialFareEtb = decimalToNumber(route.officialFare);
   let paidPassengers = 0;
+  let unpaidPassengers = 0;
   let mobileMoneyPax = 0;
-  let mobileMoneyEtb = 0;
+  let mobileMoneyCents = 0;
   let walkInCashPax = 0;
-  let walkInCashEtb = 0;
+  let walkInCashCents = 0;
 
   if (trip.status !== 'Cancelled' && trip.status !== 'Rejected') {
     for (const res of trip.reservations) {
       if (res.status !== 'Confirmed') continue;
       const payment = res.payment;
-      if (payment && payment.status !== 'Paid') continue;
+
+      if (payment && (payment.status === 'RefundPending' || payment.status === 'Refunded')) {
+        continue;
+      }
+
+      if (!payment || payment.status !== 'Paid') {
+        unpaidPassengers += 1;
+        continue;
+      }
 
       paidPassengers += 1;
-      const amount = payment ? decimalToNumber(payment.amount) : officialFareEtb;
+      const amountCents = toCents(decimalToNumber(payment.amount));
 
-      if (payment?.method === 'OperatorCash' || res.channel === 'WalkIn') {
+      if (payment.method === 'OperatorCash') {
         walkInCashPax += 1;
-        walkInCashEtb += amount;
+        walkInCashCents += amountCents;
       } else {
         mobileMoneyPax += 1;
-        mobileMoneyEtb += amount;
+        mobileMoneyCents += amountCents;
       }
     }
   }
 
-  const grossFaresEtb = roundEtb(mobileMoneyEtb + walkInCashEtb);
-  const netDriverPayoutEtb = grossFaresEtb;
-  const cashHandoverEtb = roundEtb(walkInCashEtb);
+  const grossFaresCents = mobileMoneyCents + walkInCashCents;
+  const netDriverPayoutCents = grossFaresCents;
+  const cashHandoverCents = walkInCashCents;
 
-  const sortedSettlements = [...trip.settlements].sort(
-    (a, b) => b.settledAt.getTime() - a.settledAt.getTime(),
-  );
+  let settledTotalCents = 0;
+  for (const s of trip.settlements) {
+    settledTotalCents += toCents(decimalToNumber(s.amount));
+  }
+
+  const outstandingCents = Math.max(0, netDriverPayoutCents - settledTotalCents);
+
+  let settlementStatus: TripSettlementLedger['settlementStatus'];
+  if (trip.settlements.length === 0) {
+    settlementStatus = 'PENDING';
+  } else if (settledTotalCents < netDriverPayoutCents) {
+    settlementStatus = 'PARTIAL';
+  } else {
+    settlementStatus = 'SETTLED';
+  }
+
+  const sortedSettlements = [...trip.settlements].sort((a, b) => {
+    const timeDiff = b.settledAt.getTime() - a.settledAt.getTime();
+    if (timeDiff !== 0) return timeDiff;
+    return b.id < a.id ? -1 : b.id > a.id ? 1 : 0;
+  });
   const latestSettlement = sortedSettlements[0] ?? null;
 
   return {
@@ -112,18 +155,21 @@ function buildTripSettlementLedger(trip: {
     tripStatus: trip.status,
     officialFareEtb,
     paidPassengers,
-    grossFaresEtb,
+    unpaidPassengers,
+    grossFaresEtb: fromCents(grossFaresCents),
     mobileMoneyPax,
-    mobileMoneyEtb: roundEtb(mobileMoneyEtb),
+    mobileMoneyEtb: fromCents(mobileMoneyCents),
     walkInCashPax,
-    walkInCashEtb: roundEtb(walkInCashEtb),
-    netDriverPayoutEtb,
-    cashHandoverEtb,
-    settlementStatus: latestSettlement ? 'SETTLED' : 'PENDING',
+    walkInCashEtb: fromCents(walkInCashCents),
+    netDriverPayoutEtb: fromCents(netDriverPayoutCents),
+    cashHandoverEtb: fromCents(cashHandoverCents),
+    settledTotalEtb: fromCents(settledTotalCents),
+    outstandingEtb: fromCents(outstandingCents),
+    settlementStatus,
     settlement: latestSettlement
       ? {
           id: latestSettlement.id,
-          settledAmountEtb: decimalToNumber(latestSettlement.amount),
+          settledAmountEtb: fromCents(toCents(decimalToNumber(latestSettlement.amount))),
           settledAt: latestSettlement.settledAt.toISOString(),
           verifiedByOperatorName: latestSettlement.operator?.name ?? null,
         }
@@ -133,10 +179,13 @@ function buildTripSettlementLedger(trip: {
 
 export async function getDriverSettlements(driverId: string) {
   const trips = await db.orm.public.Trip.where({ driverId })
+    .where((t) => t.status.in(SETTLEMENT_ACTIVE_TRIP_STATUSES))
     .include('route', (r) => r.include('originStation').include('destinationStation'))
     .include('station')
     .include('vehicle')
-    .include('reservations', (res) => res.include('payment'))
+    .include('reservations', (res) =>
+      res.where({ status: 'Confirmed' }).include('payment'),
+    )
     .include('settlements', (s) => s.include('operator'))
     .orderBy((t) => t.plannedDeparture.desc())
     .all();
@@ -150,16 +199,21 @@ export async function getDriverSettlements(driverId: string) {
     }
   }
 
-  let totalNetPayoutEtb = 0;
-  let totalSettledEtb = 0;
+  let totalNetPayoutCents = 0;
+  let totalSettledCents = 0;
+  let totalOutstandingCents = 0;
   let settledTripsCount = 0;
+  let partialTripsCount = 0;
   let pendingTripsCount = 0;
 
   for (const item of settlements) {
-    totalNetPayoutEtb += item.netDriverPayoutEtb;
-    if (item.settlementStatus === 'SETTLED' && item.settlement) {
+    totalNetPayoutCents += toCents(item.netDriverPayoutEtb);
+    totalSettledCents += toCents(item.settledTotalEtb);
+    totalOutstandingCents += toCents(item.outstandingEtb);
+    if (item.settlementStatus === 'SETTLED') {
       settledTripsCount += 1;
-      totalSettledEtb += item.settlement.settledAmountEtb;
+    } else if (item.settlementStatus === 'PARTIAL') {
+      partialTripsCount += 1;
     } else {
       pendingTripsCount += 1;
     }
@@ -167,9 +221,11 @@ export async function getDriverSettlements(driverId: string) {
 
   return {
     summary: {
-      totalNetPayoutEtb: roundEtb(totalNetPayoutEtb),
-      totalSettledEtb: roundEtb(totalSettledEtb),
+      totalNetPayoutEtb: fromCents(totalNetPayoutCents),
+      totalSettledEtb: fromCents(totalSettledCents),
+      totalOutstandingEtb: fromCents(totalOutstandingCents),
       settledTripsCount,
+      partialTripsCount,
       pendingTripsCount,
     },
     settlements,
@@ -181,7 +237,9 @@ export async function getDriverTripSettlement(driverId: string, tripId: string) 
     .include('route', (r) => r.include('originStation').include('destinationStation'))
     .include('station')
     .include('vehicle')
-    .include('reservations', (res) => res.include('payment'))
+    .include('reservations', (res) =>
+      res.where({ status: 'Confirmed' }).include('payment'),
+    )
     .include('settlements', (s) => s.include('operator'))
     .first();
 
