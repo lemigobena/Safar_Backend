@@ -6,6 +6,7 @@ import { db } from '../../src/config/db.js';
 import { signAccessToken } from '../../src/utils/jwt.js';
 import {
   apiRequest,
+  cleanupDriverTestFixtures,
   closeTestServer,
   createDriverTestFixtures,
   type DriverTestFixtures,
@@ -20,6 +21,7 @@ describe('Driver Auth, Compliance, and Read-Only Demand Integration', () => {
 
   after(async () => {
     await closeTestServer(fx.server);
+    await cleanupDriverTestFixtures(fx);
     await db.close();
   });
 

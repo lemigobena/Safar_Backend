@@ -40,7 +40,96 @@ async function findOrCreateRoute(
   });
 }
 
+async function purgeOrphanedTestRegions() {
+  const regions = await db.orm.public.Region.all();
+  for (const region of regions) {
+    if (!region.name.startsWith('TestRegion-') && !region.code.startsWith('TR-')) {
+      continue;
+    }
+    const stations = await db.orm.public.Station.where({ regionId: region.id }).all();
+    const stationIds = new Set(stations.map((s) => s.id));
+    const routes = (await db.orm.public.Route.all()).filter(
+      (r) => stationIds.has(r.originStationId) || stationIds.has(r.destinationStationId),
+    );
+    const routeIds = new Set(routes.map((r) => r.id));
+
+    const regMgrs = await db.orm.public.RegionalManager.where({ regionId: region.id }).all();
+    const regMgrIds = new Set(regMgrs.map((m) => m.id));
+    const stnMgrs = (await db.orm.public.StationManager.all()).filter(
+      (m) => stationIds.has(m.stationId) || regMgrIds.has(m.registeredByRegionalId),
+    );
+    const stnMgrIds = new Set(stnMgrs.map((m) => m.id));
+    const operators = (await db.orm.public.StationOperator.all()).filter(
+      (o) => stationIds.has(o.assignedStationId) || stnMgrIds.has(o.registeredByManagerId),
+    );
+    const operatorIds = new Set(operators.map((o) => o.id));
+    const drivers = (await db.orm.public.Driver.all()).filter((d) =>
+      operatorIds.has(d.registeredByOperatorId),
+    );
+    const driverIds = new Set(drivers.map((d) => d.id));
+    const vehicles = (await db.orm.public.Vehicle.all()).filter((v) =>
+      driverIds.has(v.driverId),
+    );
+    const vehicleIds = new Set(vehicles.map((v) => v.id));
+
+    const trips = (await db.orm.public.Trip.all()).filter(
+      (t) =>
+        driverIds.has(t.driverId) ||
+        stationIds.has(t.stationId) ||
+        routeIds.has(t.routeId) ||
+        vehicleIds.has(t.vehicleId),
+    );
+    const tripIds = new Set(trips.map((t) => t.id));
+    const reservations = (await db.orm.public.Reservation.all()).filter((r) =>
+      tripIds.has(r.tripId),
+    );
+    const reservationIds = new Set(reservations.map((r) => r.id));
+
+    const payments = (await db.orm.public.Payment.all()).filter(
+      (p) =>
+        reservationIds.has(p.reservationId) ||
+        (p.collectedByOperatorId != null && operatorIds.has(p.collectedByOperatorId)),
+    );
+    for (const p of payments) await db.orm.public.Payment.where({ id: p.id }).delete();
+    for (const r of reservations) await db.orm.public.Reservation.where({ id: r.id }).delete();
+    for (const tr of (await db.orm.public.TripRequest.all()).filter((q) => routeIds.has(q.routeId))) {
+      await db.orm.public.TripRequest.where({ id: tr.id }).delete();
+    }
+    for (const a of (await db.orm.public.Approval.all()).filter(
+      (x) => tripIds.has(x.tripId) || operatorIds.has(x.operatorId),
+    )) {
+      await db.orm.public.Approval.where({ id: a.id }).delete();
+    }
+    for (const s of (await db.orm.public.DriverSettlement.all()).filter(
+      (x) => tripIds.has(x.tripId) || driverIds.has(x.driverId) || operatorIds.has(x.operatorId),
+    )) {
+      await db.orm.public.DriverSettlement.where({ id: s.id }).delete();
+    }
+    for (const t of trips) await db.orm.public.Trip.where({ id: t.id }).delete();
+    for (const v of vehicles) await db.orm.public.Vehicle.where({ id: v.id }).delete();
+    for (const d of drivers) await db.orm.public.Driver.where({ id: d.id }).delete();
+    for (const o of operators) await db.orm.public.StationOperator.where({ id: o.id }).delete();
+    for (const sm of stnMgrs) await db.orm.public.StationManager.where({ id: sm.id }).delete();
+    for (const rm of regMgrs) await db.orm.public.RegionalManager.where({ id: rm.id }).delete();
+    for (const r of routes) await db.orm.public.Route.where({ id: r.id }).delete();
+    for (const st of stations) await db.orm.public.Station.where({ id: st.id }).delete();
+    await db.orm.public.Region.where({ id: region.id }).delete();
+
+    for (const rm of regMgrs) {
+      const fed = await db.orm.public.FederalManager.where({ id: rm.registeredByFedId }).first();
+      if (fed && fed.email.endsWith('@safar.test')) {
+        await db.orm.public.FederalManager.where({ id: fed.id }).delete();
+      }
+      const dev = await db.orm.public.Developer.where({ id: rm.registeredByDevId }).first();
+      if (dev && dev.email.endsWith('@safar.test')) {
+        await db.orm.public.Developer.where({ id: dev.id }).delete();
+      }
+    }
+  }
+}
+
 async function seedDriverDemo() {
+  await purgeOrphanedTestRegions();
   const now = new Date();
   const nextYear = new Date(now.getTime() + 365 * 24 * 60 * 60_000);
   const passwordHash = await bcrypt.hash('SafarPass123', 10);
@@ -74,8 +163,8 @@ async function seedDriverDemo() {
 
   const aaHawassa = await findOrCreateRoute(mercatoStation.id, hawassaStation.id, '650.00', 275);
   const hawassaAa = await findOrCreateRoute(hawassaStation.id, mercatoStation.id, '650.00', 275);
-  await findOrCreateRoute(mercatoStation.id, adamaStation.id, '220.00', 99);
-  await findOrCreateRoute(adamaStation.id, mercatoStation.id, '220.00', 99);
+  const aaAdama = await findOrCreateRoute(mercatoStation.id, adamaStation.id, '220.00', 99);
+  const adamaAa = await findOrCreateRoute(adamaStation.id, mercatoStation.id, '220.00', 99);
   await findOrCreateRoute(mercatoStation.id, bahirDarStation.id, '980.00', 560);
   await findOrCreateRoute(bahirDarStation.id, mercatoStation.id, '980.00', 560);
 
@@ -250,21 +339,138 @@ async function seedDriverDemo() {
     });
   }
 
+  const todayStart = new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`).getTime();
+  const todayEnd = new Date(`${now.toISOString().slice(0, 10)}T23:59:59.999Z`).getTime();
+  const dayToken = now.toISOString().slice(2, 10).replaceAll('-', '');
+
   const existingRequests = await db.orm.public.TripRequest.where({ passengerId: passenger.id }).all();
-  if (existingRequests.length === 0) {
+  const hasTodayRequests = existingRequests.some((r) => {
+    const ts = r.requestedDate.getTime();
+    return ts >= todayStart && ts <= todayEnd;
+  });
+
+  if (!hasTodayRequests) {
     await db.orm.public.TripRequest.create({
       passengerId: passenger.id,
       routeId: aaHawassa.id,
-      requestedDate: new Date(now.getTime() + 3 * 60 * 60_000),
-      seatsRequested: 6,
+      requestedDate: new Date(now.getTime() + 2 * 60 * 60_000),
+      seatsRequested: 14,
       channel: 'Mobile',
     });
     await db.orm.public.TripRequest.create({
       passengerId: passenger.id,
       routeId: hawassaAa.id,
-      requestedDate: new Date(now.getTime() + 5 * 60 * 60_000),
-      seatsRequested: 4,
+      requestedDate: new Date(now.getTime() + 4 * 60 * 60_000),
+      seatsRequested: 9,
       channel: 'USSD',
+    });
+    await db.orm.public.TripRequest.create({
+      passengerId: passenger.id,
+      routeId: aaAdama.id,
+      requestedDate: new Date(now.getTime() + 3 * 60 * 60_000),
+      seatsRequested: 10,
+      channel: 'Mobile',
+    });
+    await db.orm.public.TripRequest.create({
+      passengerId: passenger.id,
+      routeId: adamaAa.id,
+      requestedDate: new Date(now.getTime() + 5 * 60 * 60_000),
+      seatsRequested: 6,
+      channel: 'Web',
+    });
+  }
+
+  const tomorrow = new Date(now.getTime() + 24 * 60 * 60_000);
+  const tomorrowStart = new Date(`${tomorrow.toISOString().slice(0, 10)}T00:00:00.000Z`).getTime();
+  const tomorrowEnd = new Date(`${tomorrow.toISOString().slice(0, 10)}T23:59:59.999Z`).getTime();
+  const hasTomorrowRequests = existingRequests.some((r) => {
+    const ts = r.requestedDate.getTime();
+    return ts >= tomorrowStart && ts <= tomorrowEnd;
+  });
+
+  if (!hasTomorrowRequests) {
+    await db.orm.public.TripRequest.create({
+      passengerId: passenger.id,
+      routeId: aaHawassa.id,
+      requestedDate: tomorrow,
+      seatsRequested: 11,
+      channel: 'Mobile',
+    });
+    await db.orm.public.TripRequest.create({
+      passengerId: passenger.id,
+      routeId: hawassaAa.id,
+      requestedDate: new Date(tomorrow.getTime() + 2 * 60 * 60_000),
+      seatsRequested: 7,
+      channel: 'USSD',
+    });
+  }
+
+  const driverTripsAfter = await db.orm.public.Trip.where({ driverId: driver.id })
+    .include('reservations')
+    .all();
+  const hasBookedTodayTrip = driverTripsAfter.some((t) => {
+    const ts = t.plannedDeparture.getTime();
+    return (
+      ts >= todayStart &&
+      ts <= todayEnd &&
+      t.status !== 'Cancelled' &&
+      t.reservations.length > 0
+    );
+  });
+
+  if (!hasBookedTodayTrip) {
+    const todayTrip = await db.orm.public.Trip.create({
+      routeId: aaHawassa.id,
+      stationId: mercatoStation.id,
+      driverId: driver.id,
+      vehicleId: vehicle.id,
+      plannedDeparture: new Date(now.getTime() + 2 * 60 * 60_000),
+      status: 'Boarding',
+      isFlagged: false,
+      updatedAt: now,
+    });
+    await db.orm.public.Approval.create({
+      tripId: todayTrip.id,
+      operatorId: operator.id,
+      approvalCode: `APR-${dayToken}`,
+      capabilityPassed: true,
+      decision: 'Approved',
+      decidedAt: now,
+    });
+    const r1 = await db.orm.public.Reservation.create({
+      tripId: todayTrip.id,
+      passengerId: passenger.id,
+      seatNo: 1,
+      bookingCode: `SFR-${dayToken}1`,
+      channel: 'Mobile',
+      status: 'Confirmed',
+      updatedAt: now,
+    });
+    await db.orm.public.Payment.create({
+      reservationId: r1.id,
+      amount: '650.00',
+      method: 'MobileMoney',
+      status: 'Paid',
+      txRef: `TB-${dayToken}-01`,
+      updatedAt: now,
+    });
+    const r2 = await db.orm.public.Reservation.create({
+      tripId: todayTrip.id,
+      walkInName: 'Selamawit Tadesse',
+      walkInPhone: '+251911998877',
+      seatNo: 2,
+      bookingCode: `WLK-${dayToken}2`,
+      channel: 'WalkIn',
+      status: 'Confirmed',
+      updatedAt: now,
+    });
+    await db.orm.public.Payment.create({
+      reservationId: r2.id,
+      amount: '650.00',
+      method: 'OperatorCash',
+      status: 'Paid',
+      collectedByOperatorId: operator.id,
+      updatedAt: now,
     });
   }
 

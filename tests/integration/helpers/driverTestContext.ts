@@ -237,6 +237,202 @@ export async function createDriverTestFixtures(): Promise<DriverTestFixtures> {
   };
 }
 
+export async function cleanupOrphanedTestRegions(): Promise<void> {
+  const regions = await db.orm.public.Region.all();
+  for (const region of regions) {
+    if (!region.name.startsWith('TestRegion-') && !region.code.startsWith('TR-')) {
+      continue;
+    }
+    const stations = await db.orm.public.Station.where({ regionId: region.id }).all();
+    const stationIds = new Set(stations.map((s) => s.id));
+    const allRoutes = await db.orm.public.Route.all();
+    const routes = allRoutes.filter(
+      (r) => stationIds.has(r.originStationId) || stationIds.has(r.destinationStationId),
+    );
+    const routeIds = new Set(routes.map((r) => r.id));
+
+    const regMgrs = await db.orm.public.RegionalManager.where({ regionId: region.id }).all();
+    const regMgrIds = new Set(regMgrs.map((m) => m.id));
+    const stnMgrs = (await db.orm.public.StationManager.all()).filter(
+      (m) => stationIds.has(m.stationId) || regMgrIds.has(m.registeredByRegionalId),
+    );
+    const stnMgrIds = new Set(stnMgrs.map((m) => m.id));
+    const operators = (await db.orm.public.StationOperator.all()).filter(
+      (o) => stationIds.has(o.assignedStationId) || stnMgrIds.has(o.registeredByManagerId),
+    );
+    const operatorIds = new Set(operators.map((o) => o.id));
+    const drivers = (await db.orm.public.Driver.all()).filter((d) =>
+      operatorIds.has(d.registeredByOperatorId),
+    );
+    const driverIds = new Set(drivers.map((d) => d.id));
+    const vehicles = (await db.orm.public.Vehicle.all()).filter((v) =>
+      driverIds.has(v.driverId),
+    );
+    const vehicleIds = new Set(vehicles.map((v) => v.id));
+
+    const trips = (await db.orm.public.Trip.all()).filter(
+      (t) =>
+        driverIds.has(t.driverId) ||
+        stationIds.has(t.stationId) ||
+        routeIds.has(t.routeId) ||
+        vehicleIds.has(t.vehicleId),
+    );
+    const tripIds = new Set(trips.map((t) => t.id));
+
+    const reservations = (await db.orm.public.Reservation.all()).filter((r) =>
+      tripIds.has(r.tripId),
+    );
+    const reservationIds = new Set(reservations.map((r) => r.id));
+
+    const payments = (await db.orm.public.Payment.all()).filter(
+      (p) =>
+        reservationIds.has(p.reservationId) ||
+        (p.collectedByOperatorId != null && operatorIds.has(p.collectedByOperatorId)),
+    );
+    for (const p of payments) {
+      await db.orm.public.Payment.where({ id: p.id }).delete();
+    }
+    for (const res of reservations) {
+      await db.orm.public.Reservation.where({ id: res.id }).delete();
+    }
+    const tripRequests = (await db.orm.public.TripRequest.all()).filter((tr) =>
+      routeIds.has(tr.routeId),
+    );
+    for (const tr of tripRequests) {
+      await db.orm.public.TripRequest.where({ id: tr.id }).delete();
+    }
+    const approvals = (await db.orm.public.Approval.all()).filter(
+      (a) => tripIds.has(a.tripId) || operatorIds.has(a.operatorId),
+    );
+    for (const a of approvals) {
+      await db.orm.public.Approval.where({ id: a.id }).delete();
+    }
+    const settlements = (await db.orm.public.DriverSettlement.all()).filter(
+      (s) => tripIds.has(s.tripId) || driverIds.has(s.driverId) || operatorIds.has(s.operatorId),
+    );
+    for (const s of settlements) {
+      await db.orm.public.DriverSettlement.where({ id: s.id }).delete();
+    }
+    for (const t of trips) {
+      await db.orm.public.Trip.where({ id: t.id }).delete();
+    }
+    for (const v of vehicles) {
+      await db.orm.public.Vehicle.where({ id: v.id }).delete();
+    }
+    for (const d of drivers) {
+      await db.orm.public.Driver.where({ id: d.id }).delete();
+    }
+    for (const o of operators) {
+      await db.orm.public.StationOperator.where({ id: o.id }).delete();
+    }
+    for (const sm of stnMgrs) {
+      await db.orm.public.StationManager.where({ id: sm.id }).delete();
+    }
+    for (const rm of regMgrs) {
+      await db.orm.public.RegionalManager.where({ id: rm.id }).delete();
+    }
+    for (const r of routes) {
+      await db.orm.public.Route.where({ id: r.id }).delete();
+    }
+    for (const st of stations) {
+      await db.orm.public.Station.where({ id: st.id }).delete();
+    }
+    await db.orm.public.Region.where({ id: region.id }).delete();
+
+    for (const rm of regMgrs) {
+      const fed = await db.orm.public.FederalManager.where({ id: rm.registeredByFedId }).first();
+      if (fed && fed.email.endsWith('@safar.test')) {
+        await db.orm.public.FederalManager.where({ id: fed.id }).delete();
+      }
+      const dev = await db.orm.public.Developer.where({ id: rm.registeredByDevId }).first();
+      if (dev && dev.email.endsWith('@safar.test')) {
+        await db.orm.public.Developer.where({ id: dev.id }).delete();
+      }
+    }
+  }
+
+  const passengers = await db.orm.public.Passenger.all();
+  for (const p of passengers) {
+    if (!p.name.startsWith('Pax-')) continue;
+    const leftoverRes = await db.orm.public.Reservation.where({ passengerId: p.id }).all();
+    const leftoverReq = await db.orm.public.TripRequest.where({ passengerId: p.id }).all();
+    if (leftoverRes.length === 0 && leftoverReq.length === 0) {
+      await db.orm.public.Passenger.where({ id: p.id }).delete();
+    }
+  }
+}
+
+export async function cleanupDriverTestFixtures(fx: DriverTestFixtures): Promise<void> {
+  const tripIds = new Set<string>();
+  for (const t of await db.orm.public.Trip.where({ driverId: fx.driverId }).all()) {
+    tripIds.add(t.id);
+  }
+  for (const t of await db.orm.public.Trip.where({ driverId: fx.expiredDriverId }).all()) {
+    tripIds.add(t.id);
+  }
+  for (const rId of [fx.outboundRouteId, fx.returnRouteId]) {
+    for (const t of await db.orm.public.Trip.where({ routeId: rId }).all()) {
+      tripIds.add(t.id);
+    }
+  }
+
+  const reservationIds = new Set<string>();
+  for (const tId of tripIds) {
+    for (const r of await db.orm.public.Reservation.where({ tripId: tId }).all()) {
+      reservationIds.add(r.id);
+    }
+  }
+  for (const r of await db.orm.public.Reservation.where({ passengerId: fx.passengerId }).all()) {
+    reservationIds.add(r.id);
+  }
+
+  for (const rId of reservationIds) {
+    await db.orm.public.Payment.where({ reservationId: rId }).delete();
+  }
+  await db.orm.public.Payment.where({ collectedByOperatorId: fx.operatorId }).delete();
+
+  for (const rId of reservationIds) {
+    await db.orm.public.Reservation.where({ id: rId }).delete();
+  }
+
+  await db.orm.public.TripRequest.where({ passengerId: fx.passengerId }).delete();
+  await db.orm.public.TripRequest.where({ routeId: fx.outboundRouteId }).delete();
+  await db.orm.public.TripRequest.where({ routeId: fx.returnRouteId }).delete();
+
+  for (const tId of tripIds) {
+    await db.orm.public.Approval.where({ tripId: tId }).delete();
+    await db.orm.public.DriverSettlement.where({ tripId: tId }).delete();
+    await db.orm.public.Trip.where({ id: tId }).delete();
+  }
+  await db.orm.public.Approval.where({ operatorId: fx.operatorId }).delete();
+  await db.orm.public.DriverSettlement.where({ operatorId: fx.operatorId }).delete();
+
+  await db.orm.public.Vehicle.where({ driverId: fx.driverId }).delete();
+  await db.orm.public.Vehicle.where({ driverId: fx.expiredDriverId }).delete();
+  await db.orm.public.Driver.where({ id: fx.driverId }).delete();
+  await db.orm.public.Driver.where({ id: fx.expiredDriverId }).delete();
+  await db.orm.public.Passenger.where({ id: fx.passengerId }).delete();
+
+  await db.orm.public.StationOperator.where({ id: fx.operatorId }).delete();
+  await db.orm.public.StationManager.where({ id: fx.stnMgrId }).delete();
+  await db.orm.public.RegionalManager.where({ id: fx.regMgrId }).delete();
+  await db.orm.public.FederalManager.where({ id: fx.fedMgrId }).delete();
+  await db.orm.public.Developer.where({ id: fx.devId }).delete();
+
+  await db.orm.public.Route.where({ id: fx.outboundRouteId }).delete();
+  await db.orm.public.Route.where({ id: fx.returnRouteId }).delete();
+  await db.orm.public.Station.where({ id: fx.originStationId }).delete();
+  await db.orm.public.Station.where({ id: fx.destStationId }).delete();
+  await db.orm.public.Region.where({ id: fx.regionId }).delete();
+
+  for (const actorId of [fx.driverId, fx.expiredDriverId, fx.passengerId, fx.operatorId]) {
+    await db.orm.public.AuditLog.where({ actorId }).delete();
+  }
+  for (const tId of tripIds) {
+    await db.orm.public.AuditLog.where({ entityId: tId }).delete();
+  }
+}
+
 export async function closeTestServer(server: Server): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     server.close((err) => (err ? reject(err) : resolve()));

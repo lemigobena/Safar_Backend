@@ -10,6 +10,7 @@ import { db } from '../../src/config/db.js';
 import { signAccessToken } from '../../src/utils/jwt.js';
 import {
   apiRequest,
+  cleanupDriverTestFixtures,
   closeTestServer,
   createDriverTestFixtures,
   type DriverTestFixtures,
@@ -34,6 +35,7 @@ describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD
 
   after(async () => {
     await closeTestServer(fx.server);
+    await cleanupDriverTestFixtures(fx);
     await db.close();
   });
 
