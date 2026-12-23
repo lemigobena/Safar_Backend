@@ -319,7 +319,7 @@ describe('USSD gateway authentication and driver simulator access control', () =
           serviceCode: '*842*4#',
         },
       });
-      assert.equal(inactiveRes.status, 403);
+      assert.equal(inactiveRes.status, 401);
       assert.equal(inactiveRes.body.success, false);
       assert.equal(inactiveRes.body.error?.code, 'ACCOUNT_DISABLED');
     } finally {

@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
+import { db } from '../config/db.js';
 import { verifyAccessToken } from '../utils/jwt.js';
-import type { LanguageCode, UserRole } from '../utils/jwt.js';
+import type { AccessTokenPayload, LanguageCode, UserRole } from '../utils/jwt.js';
 import { Errors } from '../utils/response.js';
 
 export interface AuthenticatedUser {
@@ -28,46 +29,111 @@ function extractBearerToken(headerValue: string | undefined): string | null {
   return parts[1];
 }
 
-export const authenticate: RequestHandler = (req, _res, next) => {
+type AccountResolution =
+  | { status: 'ok'; user: AuthenticatedUser }
+  | { status: 'missing' }
+  | { status: 'disabled' };
+
+async function resolveAuthenticatedUser(claims: AccessTokenPayload): Promise<AccountResolution> {
+  if (claims.role === 'DRIVER') {
+    const driver = await db.orm.public.Driver.where({ id: claims.sub }).first();
+    if (!driver) return { status: 'missing' };
+    if (!driver.isActive) return { status: 'disabled' };
+    return {
+      status: 'ok',
+      user: {
+        id: driver.id,
+        role: 'DRIVER',
+        phone: driver.phone,
+        preferredLang: driver.preferredLang,
+        name: driver.name,
+      },
+    };
+  }
+
+  if (claims.role === 'PASSENGER') {
+    const passenger = await db.orm.public.Passenger.where({ id: claims.sub }).first();
+    if (!passenger) return { status: 'missing' };
+    if (!passenger.isActive) return { status: 'disabled' };
+    return {
+      status: 'ok',
+      user: {
+        id: passenger.id,
+        role: 'PASSENGER',
+        phone: passenger.phone,
+        preferredLang: passenger.preferredLang,
+        name: passenger.name,
+      },
+    };
+  }
+
+  return {
+    status: 'ok',
+    user: {
+      id: claims.sub,
+      role: claims.role,
+      phone: claims.phone,
+      preferredLang: claims.preferredLang,
+      name: claims.name,
+    },
+  };
+}
+
+export const authenticate: RequestHandler = async (req, _res, next) => {
   const token = extractBearerToken(req.headers.authorization);
   if (!token) {
     next(Errors.unauthorized('AUTH_TOKEN_MISSING', 'Missing or malformed Bearer token'));
     return;
   }
 
+  let claims: AccessTokenPayload;
   try {
-    const claims = verifyAccessToken(token);
-    req.user = {
-      id: claims.sub,
-      role: claims.role,
-      phone: claims.phone,
-      preferredLang: claims.preferredLang,
-      name: claims.name,
-    };
-    next();
+    claims = verifyAccessToken(token);
   } catch {
     next(Errors.unauthorized('AUTH_TOKEN_INVALID', 'Invalid or expired authentication token'));
+    return;
+  }
+
+  try {
+    const resolved = await resolveAuthenticatedUser(claims);
+    if (resolved.status === 'missing') {
+      next(Errors.unauthorized('AUTH_TOKEN_INVALID', 'Invalid or expired authentication token'));
+      return;
+    }
+    if (resolved.status === 'disabled') {
+      next(Errors.unauthorized('ACCOUNT_DISABLED', 'This account has been deactivated'));
+      return;
+    }
+    req.user = resolved.user;
+    next();
+  } catch (err) {
+    next(err);
   }
 };
 
-export const optionalAuth: RequestHandler = (req, _res, next) => {
+export const optionalAuth: RequestHandler = async (req, _res, next) => {
   const token = extractBearerToken(req.headers.authorization);
   if (!token) {
     next();
     return;
   }
 
+  let claims: AccessTokenPayload;
   try {
-    const claims = verifyAccessToken(token);
-    req.user = {
-      id: claims.sub,
-      role: claims.role,
-      phone: claims.phone,
-      preferredLang: claims.preferredLang,
-      name: claims.name,
-    };
+    claims = verifyAccessToken(token);
   } catch {
     // Optional auth ignores invalid tokens so public endpoints remain accessible.
+    next();
+    return;
   }
-  next();
+
+  try {
+    const resolved = await resolveAuthenticatedUser(claims);
+    if (resolved.status === 'ok') {
+      req.user = resolved.user;
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
 };

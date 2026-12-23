@@ -90,6 +90,10 @@ export function toSafePassenger(passenger: {
   };
 }
 
+// Fixed cost-10 bcrypt hash so unknown phone logins take comparable time to known accounts.
+const DUMMY_PASSWORD_HASH =
+  '$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
+
 async function verifyAccountWithLockout<T extends AuthAccountRecord>(params: {
   account: T | null;
   role: 'DRIVER' | 'PASSENGER';
@@ -103,14 +107,8 @@ async function verifyAccountWithLockout<T extends AuthAccountRecord>(params: {
 }): Promise<T> {
   const { account, role, entityType, password, channel, updateAttemptState } = params;
   if (!account) {
+    await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
     throw Errors.unauthorized('INVALID_CREDENTIALS', 'Invalid phone number or password');
-  }
-
-  if (!account.isActive) {
-    throw Errors.forbidden(
-      'ACCOUNT_DISABLED',
-      `This ${entityType.toLowerCase()} account has been deactivated`,
-    );
   }
 
   const now = new Date();
@@ -125,9 +123,13 @@ async function verifyAccountWithLockout<T extends AuthAccountRecord>(params: {
     );
   }
 
+  const hasExpiredLockout =
+    account.lockedUntil !== null && account.lockedUntil.getTime() <= now.getTime();
+  const baseFailedAttempts = hasExpiredLockout ? 0 : account.failedAttempts;
+
   const passwordValid = await bcrypt.compare(password, account.passwordHash);
   if (!passwordValid) {
-    const nextFailedAttempts = account.failedAttempts + 1;
+    const nextFailedAttempts = baseFailedAttempts + 1;
     const shouldLock = nextFailedAttempts >= env.AUTH_MAX_FAILED_ATTEMPTS;
     const lockedUntil = shouldLock
       ? new Date(now.getTime() + env.AUTH_LOCKOUT_MINUTES * 60_000)
@@ -165,6 +167,13 @@ async function verifyAccountWithLockout<T extends AuthAccountRecord>(params: {
     }
 
     throw Errors.unauthorized('INVALID_CREDENTIALS', 'Invalid phone number or password');
+  }
+
+  if (!account.isActive) {
+    throw Errors.forbidden(
+      'ACCOUNT_DISABLED',
+      `This ${entityType.toLowerCase()} account has been deactivated`,
+    );
   }
 
   if (account.failedAttempts > 0 || account.lockedUntil !== null) {

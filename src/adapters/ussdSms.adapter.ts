@@ -115,16 +115,29 @@ export function formatDriverTripAnnouncedSms(params: {
   }
 }
 
-/**
- * Simulates SMS dispatch for prototype runs.
- * Swap with live Ethio Telecom / SMS gateway HTTP adapter in production.
- */
-export async function sendSms(params: {
+export interface SendSmsParams {
   to: string;
   message: string;
   lang: LanguageCode;
   metadata?: Record<string, unknown>;
-}): Promise<DispatchedSms> {
+}
+
+type SmsSenderOverride = (params: SendSmsParams) => Promise<DispatchedSms>;
+let smsSenderOverride: SmsSenderOverride | null = null;
+
+export function setSmsSenderOverride(handler: SmsSenderOverride | null): void {
+  smsSenderOverride = handler;
+}
+
+/**
+ * Simulates SMS dispatch for prototype runs.
+ * Swap with live Ethio Telecom / SMS gateway HTTP adapter in production.
+ */
+export async function sendSms(params: SendSmsParams): Promise<DispatchedSms> {
+  if (smsSenderOverride) {
+    return smsSenderOverride(params);
+  }
+
   const record: DispatchedSms = {
     providerMessageId: `SMS-${crypto.randomBytes(5).toString('hex').toUpperCase()}`,
     to: normalizeEthiopianPhone(params.to),

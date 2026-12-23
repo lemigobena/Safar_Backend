@@ -73,20 +73,22 @@ function buildTripSettlementLedger(trip: {
   let walkInCashPax = 0;
   let walkInCashEtb = 0;
 
-  for (const res of trip.reservations) {
-    if (res.status !== 'Confirmed') continue;
-    const payment = res.payment;
-    if (payment && payment.status !== 'Paid') continue;
+  if (trip.status !== 'Cancelled' && trip.status !== 'Rejected') {
+    for (const res of trip.reservations) {
+      if (res.status !== 'Confirmed') continue;
+      const payment = res.payment;
+      if (payment && payment.status !== 'Paid') continue;
 
-    paidPassengers += 1;
-    const amount = payment ? decimalToNumber(payment.amount) : officialFareEtb;
+      paidPassengers += 1;
+      const amount = payment ? decimalToNumber(payment.amount) : officialFareEtb;
 
-    if (payment?.method === 'OperatorCash' || res.channel === 'WalkIn') {
-      walkInCashPax += 1;
-      walkInCashEtb += amount;
-    } else {
-      mobileMoneyPax += 1;
-      mobileMoneyEtb += amount;
+      if (payment?.method === 'OperatorCash' || res.channel === 'WalkIn') {
+        walkInCashPax += 1;
+        walkInCashEtb += amount;
+      } else {
+        mobileMoneyPax += 1;
+        mobileMoneyEtb += amount;
+      }
     }
   }
 

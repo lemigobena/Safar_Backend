@@ -365,7 +365,6 @@ export async function reportDriverTripDelayOrCancel(
 
   const trip = await db.orm.public.Trip.where({ id: tripId })
     .include('route', (r) => r.include('originStation').include('destinationStation'))
-    .include('reservations', (res) => res.include('passenger').include('payment'))
     .first();
 
   if (!trip) {
@@ -397,70 +396,120 @@ export async function reportDriverTripDelayOrCancel(
       ? new Date(trip.plannedDeparture.getTime() + input.delayMinutes * 60_000).toISOString()
       : null;
 
-  let refundsInitiated = 0;
+  const { refundsInitiated, reservationsCancelled, reservationsToNotify } =
+    await db.transaction(async (tx) => {
+      const updatedTrip = await tx.orm.public.Trip.where({
+        id: trip.id,
+        status: trip.status,
+      }).update({
+        status: input.status,
+        delayOrCancelNote: note,
+        updatedAt: now,
+      });
 
-  await db.transaction(async (tx) => {
-    await tx.orm.public.Trip.where({ id: trip.id }).update({
-      status: input.status,
-      delayOrCancelNote: note,
-      updatedAt: now,
-    });
+      if (!updatedTrip) {
+        throw Errors.conflict(
+          'INVALID_TRIP_STATE',
+          `Cannot mark trip as ${input.status} because trip status changed concurrently`,
+        );
+      }
 
-    if (input.status === 'Cancelled') {
-      for (const res of trip.reservations) {
-        if (res.status === 'Confirmed' && res.payment && res.payment.status === 'Paid') {
-          await tx.orm.public.Payment.where({ id: res.payment.id }).update({
-            status: 'RefundPending',
+      const reservations = await tx.orm.public.Reservation.where({ tripId: trip.id })
+        .include('passenger')
+        .include('payment')
+        .all();
+
+      const confirmedBeforeUpdate = reservations.filter((res) => res.status === 'Confirmed');
+
+      let txRefundsInitiated = 0;
+      let txReservationsCancelled = 0;
+
+      if (input.status === 'Cancelled') {
+        for (const res of reservations) {
+          if (res.status !== 'Confirmed' && res.status !== 'Locked') {
+            continue;
+          }
+
+          await tx.orm.public.Reservation.where({ id: res.id }).update({
+            status: 'Cancelled',
+            lockedUntil: null,
             updatedAt: now,
           });
-          refundsInitiated += 1;
+          txReservationsCancelled += 1;
 
           await logAudit(
             {
-              entityType: 'Payment',
-              entityId: res.payment.id,
-              action: 'PAYMENT_REFUND_INITIATED',
-              oldValue: { status: 'Paid' },
-              newValue: { status: 'RefundPending', reason: input.reason },
+              entityType: 'Reservation',
+              entityId: res.id,
+              action: 'RESERVATION_CANCELLED',
+              oldValue: { status: res.status },
+              newValue: { status: 'Cancelled', reason: input.reason },
               actorId: driverId,
               actorRole: 'DRIVER',
               channel: input.channel,
             },
             tx,
           );
+
+          if (res.payment && res.payment.status === 'Paid') {
+            await tx.orm.public.Payment.where({ id: res.payment.id }).update({
+              status: 'RefundPending',
+              updatedAt: now,
+            });
+            txRefundsInitiated += 1;
+
+            await logAudit(
+              {
+                entityType: 'Payment',
+                entityId: res.payment.id,
+                action: 'PAYMENT_REFUND_INITIATED',
+                oldValue: { status: 'Paid' },
+                newValue: { status: 'RefundPending', reason: input.reason },
+                actorId: driverId,
+                actorRole: 'DRIVER',
+                channel: input.channel,
+              },
+              tx,
+            );
+          }
         }
       }
-    }
 
-    await logAudit(
-      {
-        entityType: 'Trip',
-        entityId: trip.id,
-        action: input.status === 'Delayed' ? 'TRIP_DELAY_REPORTED' : 'TRIP_CANCELLED',
-        oldValue: {
-          status: trip.status,
-          delayOrCancelNote: trip.delayOrCancelNote,
+      await logAudit(
+        {
+          entityType: 'Trip',
+          entityId: trip.id,
+          action: input.status === 'Delayed' ? 'TRIP_DELAY_REPORTED' : 'TRIP_CANCELLED',
+          oldValue: {
+            status: trip.status,
+            delayOrCancelNote: trip.delayOrCancelNote,
+          },
+          newValue: {
+            status: input.status,
+            delayOrCancelNote: note,
+            delayMinutes: input.delayMinutes ?? null,
+            refundsInitiated: txRefundsInitiated,
+            reservationsCancelled: txReservationsCancelled,
+          },
+          actorId: driverId,
+          actorRole: 'DRIVER',
+          channel: input.channel,
         },
-        newValue: {
-          status: input.status,
-          delayOrCancelNote: note,
-          delayMinutes: input.delayMinutes ?? null,
-          refundsInitiated,
-        },
-        actorId: driverId,
-        actorRole: 'DRIVER',
-        channel: input.channel,
-      },
-      tx,
-    );
-  });
+        tx,
+      );
+
+      return {
+        refundsInitiated: txRefundsInitiated,
+        reservationsCancelled: txReservationsCancelled,
+        reservationsToNotify: confirmedBeforeUpdate,
+      };
+    });
 
   const origin = trip.route?.originStation?.city ?? 'Origin';
   const destination = trip.route?.destinationStation?.city ?? 'Destination';
 
   let notificationsSent = 0;
-  for (const res of trip.reservations) {
-    if (res.status !== 'Confirmed') continue;
+  for (const res of reservationsToNotify) {
     const recipientPhone = res.passenger?.phone ?? res.walkInPhone;
     if (!recipientPhone) continue;
 
@@ -476,17 +525,30 @@ export async function reportDriverTripDelayOrCancel(
       bookingCode: res.bookingCode,
     });
 
-    await sendSms({
-      to: recipientPhone,
-      message,
-      lang,
-      metadata: {
+    try {
+      await sendSms({
+        to: recipientPhone,
+        message,
+        lang,
+        metadata: {
+          tripId: trip.id,
+          reservationId: res.id,
+          event: input.status,
+        },
+      });
+      notificationsSent += 1;
+    } catch (err) {
+      const safeError =
+        err instanceof Error
+          ? err.message.replace(/\+?\d[\d\s()-]{6,}\d/g, '[redacted]')
+          : 'Unknown SMS error';
+      console.error('[TripsService] Failed to send trip alert SMS', {
         tripId: trip.id,
         reservationId: res.id,
         event: input.status,
-      },
-    });
-    notificationsSent += 1;
+        error: safeError,
+      });
+    }
   }
 
   return {
@@ -496,5 +558,6 @@ export async function reportDriverTripDelayOrCancel(
     estimatedDeparture,
     notificationsSent,
     refundsInitiated,
+    reservationsCancelled,
   };
 }
