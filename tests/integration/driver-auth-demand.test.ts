@@ -3,6 +3,7 @@ process.env['NODE_ENV'] = 'test';
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { db } from '../../src/config/db.js';
+import { getEthiopianDate } from '../../src/utils/ethiopianTime.js';
 import { signAccessToken } from '../../src/utils/jwt.js';
 import {
   apiRequest,
@@ -137,7 +138,7 @@ describe('Driver Auth, Compliance, and Read-Only Demand Integration', () => {
 
   it('aggregates outbound & return demand read-only and blocks non-driver roles', async () => {
     const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
+    const todayStr = getEthiopianDate(now);
 
     await db.orm.public.TripRequest.create({
       passengerId: fx.passengerId,

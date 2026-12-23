@@ -1,5 +1,10 @@
 import bcrypt from 'bcryptjs';
 import { db } from '../config/db.js';
+import {
+  addDaysToEthiopianDate,
+  getEthiopianDate,
+  getEthiopianDayBounds,
+} from '../utils/ethiopianTime.js';
 
 async function findOrCreateRegion(name: string, code: string) {
   const existing = await db.orm.public.Region.where({ code }).first();
@@ -339,67 +344,74 @@ async function seedDriverDemo() {
     });
   }
 
-  const todayStart = new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`).getTime();
-  const todayEnd = new Date(`${now.toISOString().slice(0, 10)}T23:59:59.999Z`).getTime();
-  const dayToken = now.toISOString().slice(2, 10).replaceAll('-', '');
+  const clampToDay = (targetMs: number, dayEndMs: number) =>
+    new Date(Math.min(targetMs, dayEndMs - 1_000));
+
+  const todayEt = getEthiopianDate(now);
+  const todayBounds = getEthiopianDayBounds(todayEt);
+  const todayStart = todayBounds.start.getTime();
+  const todayEnd = todayBounds.end.getTime();
+  const dayToken = todayEt.slice(2).replaceAll('-', '');
 
   const existingRequests = await db.orm.public.TripRequest.where({ passengerId: passenger.id }).all();
   const hasTodayRequests = existingRequests.some((r) => {
     const ts = r.requestedDate.getTime();
-    return ts >= todayStart && ts <= todayEnd;
+    return ts >= todayStart && ts < todayEnd;
   });
 
   if (!hasTodayRequests) {
     await db.orm.public.TripRequest.create({
       passengerId: passenger.id,
       routeId: aaHawassa.id,
-      requestedDate: new Date(now.getTime() + 2 * 60 * 60_000),
+      requestedDate: clampToDay(now.getTime() + 2 * 60 * 60_000, todayEnd),
       seatsRequested: 14,
       channel: 'Mobile',
     });
     await db.orm.public.TripRequest.create({
       passengerId: passenger.id,
       routeId: hawassaAa.id,
-      requestedDate: new Date(now.getTime() + 4 * 60 * 60_000),
+      requestedDate: clampToDay(now.getTime() + 4 * 60 * 60_000, todayEnd),
       seatsRequested: 9,
       channel: 'USSD',
     });
     await db.orm.public.TripRequest.create({
       passengerId: passenger.id,
       routeId: aaAdama.id,
-      requestedDate: new Date(now.getTime() + 3 * 60 * 60_000),
+      requestedDate: clampToDay(now.getTime() + 3 * 60 * 60_000, todayEnd),
       seatsRequested: 10,
       channel: 'Mobile',
     });
     await db.orm.public.TripRequest.create({
       passengerId: passenger.id,
       routeId: adamaAa.id,
-      requestedDate: new Date(now.getTime() + 5 * 60 * 60_000),
+      requestedDate: clampToDay(now.getTime() + 5 * 60 * 60_000, todayEnd),
       seatsRequested: 6,
       channel: 'Web',
     });
   }
 
+  const tomorrowEt = addDaysToEthiopianDate(todayEt, 1);
+  const tomorrowBounds = getEthiopianDayBounds(tomorrowEt);
+  const tomorrowStart = tomorrowBounds.start.getTime();
+  const tomorrowEnd = tomorrowBounds.end.getTime();
   const tomorrow = new Date(now.getTime() + 24 * 60 * 60_000);
-  const tomorrowStart = new Date(`${tomorrow.toISOString().slice(0, 10)}T00:00:00.000Z`).getTime();
-  const tomorrowEnd = new Date(`${tomorrow.toISOString().slice(0, 10)}T23:59:59.999Z`).getTime();
   const hasTomorrowRequests = existingRequests.some((r) => {
     const ts = r.requestedDate.getTime();
-    return ts >= tomorrowStart && ts <= tomorrowEnd;
+    return ts >= tomorrowStart && ts < tomorrowEnd;
   });
 
   if (!hasTomorrowRequests) {
     await db.orm.public.TripRequest.create({
       passengerId: passenger.id,
       routeId: aaHawassa.id,
-      requestedDate: tomorrow,
+      requestedDate: clampToDay(tomorrow.getTime(), tomorrowEnd),
       seatsRequested: 11,
       channel: 'Mobile',
     });
     await db.orm.public.TripRequest.create({
       passengerId: passenger.id,
       routeId: hawassaAa.id,
-      requestedDate: new Date(tomorrow.getTime() + 2 * 60 * 60_000),
+      requestedDate: clampToDay(tomorrow.getTime() + 2 * 60 * 60_000, tomorrowEnd),
       seatsRequested: 7,
       channel: 'USSD',
     });
@@ -412,19 +424,22 @@ async function seedDriverDemo() {
     const ts = t.plannedDeparture.getTime();
     return (
       ts >= todayStart &&
-      ts <= todayEnd &&
+      ts < todayEnd &&
       t.status !== 'Cancelled' &&
       t.reservations.length > 0
     );
   });
+  const existingTodayApproval = await db.orm.public.Approval.where({
+    approvalCode: `APR-${dayToken}`,
+  }).first();
 
-  if (!hasBookedTodayTrip) {
+  if (!hasBookedTodayTrip && !existingTodayApproval) {
     const todayTrip = await db.orm.public.Trip.create({
       routeId: aaHawassa.id,
       stationId: mercatoStation.id,
       driverId: driver.id,
       vehicleId: vehicle.id,
-      plannedDeparture: new Date(now.getTime() + 2 * 60 * 60_000),
+      plannedDeparture: clampToDay(now.getTime() + 2 * 60 * 60_000, todayEnd),
       status: 'Boarding',
       isFlagged: false,
       updatedAt: now,

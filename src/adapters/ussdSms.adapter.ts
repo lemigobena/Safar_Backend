@@ -7,6 +7,12 @@ import {
   reportDriverTripDelayOrCancel,
 } from '../modules/trips/trips.service.js';
 import { getDriverVehicles } from '../modules/vehicles/vehicles.service.js';
+import {
+  addDaysToEthiopianDate,
+  ethiopianDateHourToInstant,
+  formatEthiopianDateTime,
+  getEthiopianDate,
+} from '../utils/ethiopianTime.js';
 import type { LanguageCode } from '../utils/jwt.js';
 import { decimalToNumber, normalizeEthiopianPhone } from '../utils/response.js';
 
@@ -59,7 +65,7 @@ export function clearRecentSimulatedSms(): void {
 function formatDepartureShort(value: Date | string): string {
   const date = typeof value === 'string' ? new Date(value) : value;
   if (Number.isNaN(date.getTime())) return String(value);
-  return `${date.toISOString().replace('T', ' ').slice(0, 16)} UTC`;
+  return formatEthiopianDateTime(date);
 }
 
 export function formatDriverTripAlertSms(params: DriverTripAlertSmsParams): string {
@@ -164,7 +170,7 @@ const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
     noRoutes: 'No active routes are currently available.',
     invalidOption: 'Invalid menu selection. Dial *842# to try again.',
     chooseRoute: 'Select route to announce:',
-    chooseDepartureSlot: 'Select departure window:\n1. In 2 hours\n2. In 4 hours\n3. Tomorrow 08:00 UTC',
+    chooseDepartureSlot: 'Select departure window:\n1. In 2 hours\n2. In 4 hours\n3. Tomorrow 08:00 EAT',
     chooseTrip: 'Select trip to update:',
     chooseDelayOrCancel: 'Update trip:\n1. Report Delay (+30m)\n2. Cancel Trip',
     passengerWebHint: 'Passenger booking via *842# is handled by the Passenger gateway module.',
@@ -180,7 +186,7 @@ const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
     noRoutes: 'ንቁ መስመሮች አልተገኙም።',
     invalidOption: 'ልክ ያልሆነ ምርጫ። *842# ደውለው እንደገና ይሞክሩ።',
     chooseRoute: 'ለማሳወቅ መስመር ይምረጡ:',
-    chooseDepartureSlot: 'የመነሻ ሰዓት ይምረጡ:\n1. ከ2 ሰዓት በኋላ\n2. ከ4 ሰዓት በኋላ\n3. ነገ 08:00 UTC',
+    chooseDepartureSlot: 'የመነሻ ሰዓት ይምረጡ:\n1. ከ2 ሰዓት በኋላ\n2. ከ4 ሰዓት በኋላ\n3. ነገ 08:00 EAT',
     chooseTrip: 'ለማዘመን ጉዞ ይምረጡ:',
     chooseDelayOrCancel: 'ጉዞ አዘምን:\n1. መዘግየት (+30 ደቂቃ)\n2. ጉዞ ሰርዝ',
     passengerWebHint: 'የመንገደኞች ምናሌ በተሳፋሪ አገልግሎት በኩል ይሰራል።',
@@ -196,7 +202,7 @@ const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
     noRoutes: 'Sararri hojiirra jiru hin argamne.',
     invalidOption: 'Filannoo dogoggoraa. Irra deebi\'uuf *842# bilbilaa.',
     chooseRoute: 'Sarara beeksisuuf filadhu:',
-    chooseDepartureSlot: 'Yeroo ka\'umsaa filadhu:\n1. Sa\'aatii 2 booda\n2. Sa\'aatii 4 booda\n3. Boru 08:00 UTC',
+    chooseDepartureSlot: 'Yeroo ka\'umsaa filadhu:\n1. Sa\'aatii 2 booda\n2. Sa\'aatii 4 booda\n3. Boru 08:00 EAT',
     chooseTrip: 'Imala fooyyessuuf filadhu:',
     chooseDelayOrCancel: 'Imala fooyyessi:\n1. Turtii (+30m)\n2. Imala Haqi',
     passengerWebHint: 'Tajaajilli imalaa karaa kutaa imalaatiin hojjeta.',
@@ -219,14 +225,12 @@ function makeUssdResponse(
   return { sessionId, type, lang, response };
 }
 
-function computeSlotDate(slotChoice: string | undefined): Date | null {
-  const now = Date.now();
-  if (slotChoice === '1') return new Date(now + 2 * 60 * 60_000);
-  if (slotChoice === '2') return new Date(now + 4 * 60 * 60_000);
+function computeSlotDate(slotChoice: string | undefined, now: Date = new Date()): Date | null {
+  if (slotChoice === '1') return new Date(now.getTime() + 2 * 60 * 60_000);
+  if (slotChoice === '2') return new Date(now.getTime() + 4 * 60 * 60_000);
   if (slotChoice === '3') {
-    const tomorrow = new Date(now + 24 * 60 * 60_000);
-    tomorrow.setUTCHours(8, 0, 0, 0);
-    return tomorrow;
+    const tomorrowEt = addDaysToEthiopianDate(getEthiopianDate(now), 1);
+    return ethiopianDateHourToInstant(tomorrowEt, 8);
   }
   return null;
 }

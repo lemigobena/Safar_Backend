@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isValidEthiopianDate } from '../../utils/ethiopianTime.js';
 
 export const tripStatusEnum = z.enum([
   'Announced',
@@ -20,6 +21,9 @@ export const driverTripsQuerySchema = z.object({
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be in YYYY-MM-DD format')
+    .refine(isValidEthiopianDate, {
+      message: 'date must be a valid calendar date',
+    })
     .optional(),
 });
 

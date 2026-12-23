@@ -1,4 +1,10 @@
 import { db } from '../../config/db.js';
+import {
+  getEthiopianDate,
+  getEthiopianDayBounds,
+  getEthiopianHour,
+  getEthiopianWindowSlot,
+} from '../../utils/ethiopianTime.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
 import { toSafeDriver } from '../auth/auth.service.js';
 import { getDriverVehicles } from '../vehicles/vehicles.service.js';
@@ -37,25 +43,16 @@ export interface CorridorDemandView {
   totalWaiting: number;
 }
 
-function getDayBoundsUtc(dateStr?: string): { date: string; start: Date; end: Date } {
-  const effectiveDate = dateStr ?? new Date().toISOString().slice(0, 10);
-  return {
-    date: effectiveDate,
-    start: new Date(`${effectiveDate}T00:00:00.000Z`),
-    end: new Date(`${effectiveDate}T23:59:59.999Z`),
-  };
+function getDemandDayBounds(
+  dateStr?: string,
+  now: Date = new Date(),
+): { date: string; start: Date; end: Date } {
+  const effectiveDate = dateStr ?? getEthiopianDate(now);
+  return getEthiopianDayBounds(effectiveDate);
 }
 
 function toWindowSlot(date: Date): { key: string; label: string } {
-  const hour = date.getUTCHours();
-  const bucketStart = Math.floor(hour / 2) * 2;
-  const bucketEnd = Math.min(bucketStart + 2, 24);
-  const startStr = String(bucketStart).padStart(2, '0');
-  const endStr = String(bucketEnd).padStart(2, '0');
-  return {
-    key: `${startStr}-${endStr}`,
-    label: `${startStr}–${endStr}h`,
-  };
+  return getEthiopianWindowSlot(date);
 }
 
 function matchesWindowFilter(date: Date, windowFilter?: string): boolean {
@@ -64,7 +61,7 @@ function matchesWindowFilter(date: Date, windowFilter?: string): boolean {
   const startHour = Number(startStr);
   const endHour = Number(endStr);
   if (!Number.isFinite(startHour) || !Number.isFinite(endHour)) return true;
-  const hour = date.getUTCHours();
+  const hour = getEthiopianHour(date);
   return hour >= startHour && hour < endHour;
 }
 
@@ -141,8 +138,9 @@ export async function getDriverMe(driverId: string) {
 }
 
 export async function getDriverDemand(query: DemandQueryInput) {
-  const now = Date.now();
-  const { date, start, end } = getDayBoundsUtc(query.date);
+  const nowDate = new Date();
+  const now = nowDate.getTime();
+  const { date, start, end } = getDemandDayBounds(query.date, nowDate);
 
   const routes = await db.orm.public.Route.where({ isActive: true })
     .include('originStation')
@@ -214,7 +212,7 @@ export async function getDriverDemand(query: DemandQueryInput) {
   for (const trip of trips) {
     if (DEMAND_TRIP_EXCLUDED_STATUSES.has(trip.status)) continue;
     const depTs = trip.plannedDeparture.getTime();
-    if (depTs < start.getTime() || depTs > end.getTime()) continue;
+    if (depTs < start.getTime() || depTs >= end.getTime()) continue;
     if (!matchesWindowFilter(trip.plannedDeparture, query.window)) continue;
 
     let activeSeats = 0;
@@ -238,7 +236,7 @@ export async function getDriverDemand(query: DemandQueryInput) {
 
   for (const req of tripRequests) {
     const reqTs = req.requestedDate.getTime();
-    if (reqTs < start.getTime() || reqTs > end.getTime()) continue;
+    if (reqTs < start.getTime() || reqTs >= end.getTime()) continue;
     if (!matchesWindowFilter(req.requestedDate, query.window)) continue;
 
     const metrics = ensureRouteMetrics(req.routeId);

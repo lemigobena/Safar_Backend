@@ -390,28 +390,28 @@ export async function cleanupDriverTestFixtures(fx: DriverTestFixtures): Promise
   }
 
   for (const rId of reservationIds) {
-    await db.orm.public.Payment.where({ reservationId: rId }).delete();
+    await db.orm.public.Payment.where({ reservationId: rId }).deleteAll();
   }
-  await db.orm.public.Payment.where({ collectedByOperatorId: fx.operatorId }).delete();
+  await db.orm.public.Payment.where({ collectedByOperatorId: fx.operatorId }).deleteAll();
 
   for (const rId of reservationIds) {
-    await db.orm.public.Reservation.where({ id: rId }).delete();
+    await db.orm.public.Reservation.where({ id: rId }).deleteAll();
   }
 
-  await db.orm.public.TripRequest.where({ passengerId: fx.passengerId }).delete();
-  await db.orm.public.TripRequest.where({ routeId: fx.outboundRouteId }).delete();
-  await db.orm.public.TripRequest.where({ routeId: fx.returnRouteId }).delete();
+  await db.orm.public.TripRequest.where({ passengerId: fx.passengerId }).deleteAll();
+  await db.orm.public.TripRequest.where({ routeId: fx.outboundRouteId }).deleteAll();
+  await db.orm.public.TripRequest.where({ routeId: fx.returnRouteId }).deleteAll();
 
   for (const tId of tripIds) {
-    await db.orm.public.Approval.where({ tripId: tId }).delete();
-    await db.orm.public.DriverSettlement.where({ tripId: tId }).delete();
-    await db.orm.public.Trip.where({ id: tId }).delete();
+    await db.orm.public.Approval.where({ tripId: tId }).deleteAll();
+    await db.orm.public.DriverSettlement.where({ tripId: tId }).deleteAll();
+    await db.orm.public.Trip.where({ id: tId }).deleteAll();
   }
-  await db.orm.public.Approval.where({ operatorId: fx.operatorId }).delete();
-  await db.orm.public.DriverSettlement.where({ operatorId: fx.operatorId }).delete();
+  await db.orm.public.Approval.where({ operatorId: fx.operatorId }).deleteAll();
+  await db.orm.public.DriverSettlement.where({ operatorId: fx.operatorId }).deleteAll();
 
-  await db.orm.public.Vehicle.where({ driverId: fx.driverId }).delete();
-  await db.orm.public.Vehicle.where({ driverId: fx.expiredDriverId }).delete();
+  await db.orm.public.Vehicle.where({ driverId: fx.driverId }).deleteAll();
+  await db.orm.public.Vehicle.where({ driverId: fx.expiredDriverId }).deleteAll();
   await db.orm.public.Driver.where({ id: fx.driverId }).delete();
   await db.orm.public.Driver.where({ id: fx.expiredDriverId }).delete();
   await db.orm.public.Passenger.where({ id: fx.passengerId }).delete();
@@ -429,10 +429,10 @@ export async function cleanupDriverTestFixtures(fx: DriverTestFixtures): Promise
   await db.orm.public.Region.where({ id: fx.regionId }).delete();
 
   for (const actorId of [fx.driverId, fx.expiredDriverId, fx.passengerId, fx.operatorId]) {
-    await db.orm.public.AuditLog.where({ actorId }).delete();
+    await db.orm.public.AuditLog.where({ actorId }).deleteAll();
   }
   for (const tId of tripIds) {
-    await db.orm.public.AuditLog.where({ entityId: tId }).delete();
+    await db.orm.public.AuditLog.where({ entityId: tId }).deleteAll();
   }
 }
 
