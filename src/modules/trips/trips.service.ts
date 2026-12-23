@@ -1,5 +1,6 @@
 import { formatDriverTripAlertSms, sendSms } from '../../adapters/ussdSms.adapter.js';
 import { db } from '../../config/db.js';
+import { getEthiopianDayBounds } from '../../utils/ethiopianTime.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
 import type {
@@ -40,8 +41,9 @@ export async function listDriverTrips(driverId: string, query: DriverTripsQueryI
   let dayStart: number | null = null;
   let dayEnd: number | null = null;
   if (query.date) {
-    dayStart = new Date(`${query.date}T00:00:00.000Z`).getTime();
-    dayEnd = new Date(`${query.date}T23:59:59.999Z`).getTime();
+    const bounds = getEthiopianDayBounds(query.date);
+    dayStart = bounds.start.getTime();
+    dayEnd = bounds.end.getTime();
   }
 
   const trips = await db.orm.public.Trip.where({ driverId })
@@ -58,7 +60,7 @@ export async function listDriverTrips(driverId: string, query: DriverTripsQueryI
   for (const trip of trips) {
     if (query.status && trip.status !== query.status) continue;
     const depTs = trip.plannedDeparture.getTime();
-    if (dayStart !== null && dayEnd !== null && (depTs < dayStart || depTs > dayEnd)) {
+    if (dayStart !== null && dayEnd !== null && (depTs < dayStart || depTs >= dayEnd)) {
       continue;
     }
 
