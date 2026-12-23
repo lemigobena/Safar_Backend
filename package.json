@@ -4,7 +4,7 @@
   "description": "Part of the **Safar** Intercity Transportation Coordination and Departure Management System (Group 15).",
   "main": "index.js",
   "scripts": {
-    "test": "tsx --test tests/integration/*.test.ts",
+    "test": "tsx --import ./tests/setup-env.mjs --test tests/unit/*.test.ts tests/integration/*.test.ts",
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
