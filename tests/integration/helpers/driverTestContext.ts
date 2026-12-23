@@ -48,7 +48,7 @@ export async function apiRequest<T = unknown>(
   baseUrl: string,
   method: string,
   path: string,
-  options?: { token?: string; body?: unknown },
+  options?: { token?: string; body?: unknown; headers?: Record<string, string> },
 ): Promise<ApiResponse<T>> {
   const headers: Record<string, string> = {};
   if (options?.token) {
@@ -56,6 +56,9 @@ export async function apiRequest<T = unknown>(
   }
   if (options?.body !== undefined) {
     headers['Content-Type'] = 'application/json';
+  }
+  if (options?.headers) {
+    Object.assign(headers, options.headers);
   }
 
   const res = await fetch(`${baseUrl}${path}`, {

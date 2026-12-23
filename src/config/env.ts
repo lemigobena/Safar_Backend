@@ -23,6 +23,17 @@ const envSchema = z.object({
   JWT_SECRET: secretSchema('JWT_SECRET'),
   JWT_EXPIRES_IN: z.string().min(1).default('7d'),
   QR_SIGNING_SECRET: secretSchema('QR_SIGNING_SECRET'),
+  USSD_GATEWAY_SECRET: z
+    .string()
+    .optional()
+    .transform((value) => {
+      if (value === undefined || value.trim() === '') return undefined;
+      return value;
+    })
+    .refine(
+      (value) => value === undefined || value.length >= 32,
+      'USSD_GATEWAY_SECRET must be at least 32 characters',
+    ),
   SEAT_LOCK_TTL_MINUTES: z.coerce.number().int().positive().default(10),
   USSD_SERVICE_CODE: z.string().min(1).default('*842#'),
   CORS_ORIGIN: z.string().default('*'),

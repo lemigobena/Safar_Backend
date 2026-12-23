@@ -24,8 +24,10 @@ const OLD_DEFAULT_JWT_SECRET = 'dev-only-jwt-secret-change-in-production';
 const OLD_DEFAULT_QR_SECRET = 'dev-only-qr-signing-secret-change-in-prod';
 const VALID_JWT_SECRET = 'test-valid-jwt-secret-value-0123456789'.slice(0, 32);
 const VALID_QR_SECRET = 'test-valid-qr-signing-value-0123456789'.slice(0, 32);
+const VALID_USSD_SECRET = 'test-valid-ussd-gateway-val-0123456789'.slice(0, 32);
 const SHORT_JWT_SECRET = 'test-short-jwt-secret-value-0123456789'.slice(0, 31);
 const SHORT_QR_SECRET = 'test-short-qr-signing-value-0123456789'.slice(0, 31);
+const SHORT_USSD_SECRET = 'test-short-ussd-gateway-val-0123456789'.slice(0, 31);
 const NODE_ENVS = ['development', 'test', 'production'] as const;
 
 const loadEnvScript = `
@@ -35,6 +37,7 @@ try {
     nodeEnv: env.NODE_ENV,
     jwtSecretLength: env.JWT_SECRET.length,
     qrSigningSecretLength: env.QR_SIGNING_SECRET.length,
+    ussdGatewaySecretLength: env.USSD_GATEWAY_SECRET?.length ?? null,
   }));
 } catch (error) {
   process.stderr.write(error instanceof Error ? error.message : String(error));
@@ -53,6 +56,7 @@ function buildCleanEnv(
     if (
       upper === 'JWT_SECRET' ||
       upper === 'QR_SIGNING_SECRET' ||
+      upper === 'USSD_GATEWAY_SECRET' ||
       upper === 'DATABASE_URL' ||
       upper === 'NODE_ENV' ||
       upper === 'NODE_OPTIONS' ||
@@ -90,7 +94,7 @@ function runEnvCheck(overrides: Record<string, string | undefined>) {
 
 function assertSecretFailure(
   overrides: Record<string, string | undefined>,
-  expectedVar: 'JWT_SECRET' | 'QR_SIGNING_SECRET',
+  expectedVar: 'JWT_SECRET' | 'QR_SIGNING_SECRET' | 'USSD_GATEWAY_SECRET',
   disallowedValues: readonly string[],
 ) {
   const result = runEnvCheck(overrides);
@@ -124,10 +128,76 @@ describe('environment secret validation', () => {
         nodeEnv: string;
         jwtSecretLength: number;
         qrSigningSecretLength: number;
+        ussdGatewaySecretLength: number | null;
       };
       assert.equal(parsed.nodeEnv, nodeEnv);
       assert.equal(parsed.jwtSecretLength, 32);
       assert.equal(parsed.qrSigningSecretLength, 32);
+      assert.equal(parsed.ussdGatewaySecretLength, null);
+    });
+
+    it(`allows USSD_GATEWAY_SECRET when unset (NODE_ENV=${nodeEnv})`, () => {
+      const result = runEnvCheck({
+        NODE_ENV: nodeEnv,
+        JWT_SECRET: VALID_JWT_SECRET,
+        QR_SIGNING_SECRET: VALID_QR_SECRET,
+        USSD_GATEWAY_SECRET: undefined,
+      });
+
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+
+      const parsed = JSON.parse(result.stdout) as {
+        ussdGatewaySecretLength: number | null;
+      };
+      assert.equal(parsed.ussdGatewaySecretLength, null);
+    });
+
+    it(`treats empty USSD_GATEWAY_SECRET as not configured (NODE_ENV=${nodeEnv})`, () => {
+      const result = runEnvCheck({
+        NODE_ENV: nodeEnv,
+        JWT_SECRET: VALID_JWT_SECRET,
+        QR_SIGNING_SECRET: VALID_QR_SECRET,
+        USSD_GATEWAY_SECRET: '',
+      });
+
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+
+      const parsed = JSON.parse(result.stdout) as {
+        ussdGatewaySecretLength: number | null;
+      };
+      assert.equal(parsed.ussdGatewaySecretLength, null);
+    });
+
+    it(`fails when USSD_GATEWAY_SECRET is too short (NODE_ENV=${nodeEnv})`, () => {
+      assertSecretFailure(
+        {
+          NODE_ENV: nodeEnv,
+          JWT_SECRET: VALID_JWT_SECRET,
+          QR_SIGNING_SECRET: VALID_QR_SECRET,
+          USSD_GATEWAY_SECRET: SHORT_USSD_SECRET,
+        },
+        'USSD_GATEWAY_SECRET',
+        [SHORT_USSD_SECRET, VALID_JWT_SECRET, VALID_QR_SECRET],
+      );
+    });
+
+    it(`loads valid USSD_GATEWAY_SECRET when NODE_ENV=${nodeEnv}`, () => {
+      const result = runEnvCheck({
+        NODE_ENV: nodeEnv,
+        JWT_SECRET: VALID_JWT_SECRET,
+        QR_SIGNING_SECRET: VALID_QR_SECRET,
+        USSD_GATEWAY_SECRET: VALID_USSD_SECRET,
+      });
+
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+
+      const parsed = JSON.parse(result.stdout) as {
+        ussdGatewaySecretLength: number | null;
+      };
+      assert.equal(parsed.ussdGatewaySecretLength, 32);
     });
 
     it(`fails when JWT_SECRET is missing (NODE_ENV=${nodeEnv})`, () => {

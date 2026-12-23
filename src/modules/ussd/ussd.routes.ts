@@ -1,12 +1,37 @@
 import { Router } from 'express';
+import { authenticate } from '../../middlewares/auth.middleware.js';
+import { requireRoles } from '../../middlewares/rbac.middleware.js';
+import { requireUssdGatewaySecret } from '../../middlewares/ussdGateway.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
-import { ussdHandler } from './ussd.controller.js';
-import { ussdSessionSchema } from './ussd.schema.js';
+import { ussdHandler, ussdSimulatorHandler } from './ussd.controller.js';
+import { ussdSessionSchema, ussdSimulatorSchema } from './ussd.schema.js';
 
 const router = Router();
 
-router.post('/', validate({ body: ussdSessionSchema }), ussdHandler);
-router.post('/session', validate({ body: ussdSessionSchema }), ussdHandler);
-router.post('/842', validate({ body: ussdSessionSchema }), ussdHandler);
+router.post(
+  '/',
+  requireUssdGatewaySecret,
+  validate({ body: ussdSessionSchema }),
+  ussdHandler,
+);
+router.post(
+  '/session',
+  requireUssdGatewaySecret,
+  validate({ body: ussdSessionSchema }),
+  ussdHandler,
+);
+router.post(
+  '/842',
+  requireUssdGatewaySecret,
+  validate({ body: ussdSessionSchema }),
+  ussdHandler,
+);
+router.post(
+  '/simulator',
+  authenticate,
+  requireRoles('DRIVER'),
+  validate({ body: ussdSimulatorSchema }),
+  ussdSimulatorHandler,
+);
 
 export default router;
