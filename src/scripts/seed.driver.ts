@@ -273,9 +273,18 @@ async function seedDriverDemo() {
     });
   }
 
+  const clampToDay = (targetMs: number, dayEndMs: number) =>
+    new Date(Math.min(targetMs, dayEndMs - 1_000));
+
+  const todayEt = getEthiopianDate(now);
+  const todayBounds = getEthiopianDayBounds(todayEt);
+  const todayStart = todayBounds.start.getTime();
+  const todayEnd = todayBounds.end.getTime();
+  const dayToken = todayEt.slice(2).replaceAll('-', '');
+
   const existingTrips = await db.orm.public.Trip.where({ driverId: driver.id }).all();
   if (existingTrips.length === 0) {
-    const dep = new Date(now.getTime() + 2 * 60 * 60_000);
+    const dep = clampToDay(now.getTime() + 2 * 60 * 60_000, todayEnd);
     const trip = await db.orm.public.Trip.create({
       routeId: aaHawassa.id,
       stationId: mercatoStation.id,
@@ -343,15 +352,6 @@ async function seedDriverDemo() {
       settledAt: now,
     });
   }
-
-  const clampToDay = (targetMs: number, dayEndMs: number) =>
-    new Date(Math.min(targetMs, dayEndMs - 1_000));
-
-  const todayEt = getEthiopianDate(now);
-  const todayBounds = getEthiopianDayBounds(todayEt);
-  const todayStart = todayBounds.start.getTime();
-  const todayEnd = todayBounds.end.getTime();
-  const dayToken = todayEt.slice(2).replaceAll('-', '');
 
   const existingRequests = await db.orm.public.TripRequest.where({ passengerId: passenger.id }).all();
   const hasTodayRequests = existingRequests.some((r) => {
@@ -434,59 +434,72 @@ async function seedDriverDemo() {
   }).first();
 
   if (!hasBookedTodayTrip && !existingTodayApproval) {
-    const todayTrip = await db.orm.public.Trip.create({
-      routeId: aaHawassa.id,
-      stationId: mercatoStation.id,
-      driverId: driver.id,
-      vehicleId: vehicle.id,
-      plannedDeparture: clampToDay(now.getTime() + 2 * 60 * 60_000, todayEnd),
-      status: 'Boarding',
-      isFlagged: false,
-      updatedAt: now,
-    });
-    await db.orm.public.Approval.create({
-      tripId: todayTrip.id,
-      operatorId: operator.id,
-      approvalCode: `APR-${dayToken}`,
-      capabilityPassed: true,
-      decision: 'Approved',
-      decidedAt: now,
-    });
-    const r1 = await db.orm.public.Reservation.create({
-      tripId: todayTrip.id,
-      passengerId: passenger.id,
-      seatNo: 1,
-      bookingCode: `SFR-${dayToken}1`,
-      channel: 'Mobile',
-      status: 'Confirmed',
-      updatedAt: now,
-    });
-    await db.orm.public.Payment.create({
-      reservationId: r1.id,
-      amount: '650.00',
-      method: 'MobileMoney',
-      status: 'Paid',
-      txRef: `TB-${dayToken}-01`,
-      updatedAt: now,
-    });
-    const r2 = await db.orm.public.Reservation.create({
-      tripId: todayTrip.id,
-      walkInName: 'Selamawit Tadesse',
-      walkInPhone: '+251911998877',
-      seatNo: 2,
-      bookingCode: `WLK-${dayToken}2`,
-      channel: 'WalkIn',
-      status: 'Confirmed',
-      updatedAt: now,
-    });
-    await db.orm.public.Payment.create({
-      reservationId: r2.id,
-      amount: '650.00',
-      method: 'OperatorCash',
-      status: 'Paid',
-      collectedByOperatorId: operator.id,
-      updatedAt: now,
-    });
+    const durationMs = 275 / 50 * 3_600_000;
+    let candidateStartMs = clampToDay(now.getTime() + 2 * 60 * 60_000, todayEnd).getTime();
+    for (const existing of driverTripsAfter) {
+      if (['Cancelled', 'Rejected', 'Arrived'].includes(existing.status)) continue;
+      const existingStart = existing.plannedDeparture.getTime();
+      const existingEnd = existingStart + durationMs;
+      if (candidateStartMs < existingEnd && existingStart < candidateStartMs + durationMs) {
+        candidateStartMs = existingEnd;
+      }
+    }
+
+    if (candidateStartMs < todayEnd) {
+      const todayTrip = await db.orm.public.Trip.create({
+        routeId: aaHawassa.id,
+        stationId: mercatoStation.id,
+        driverId: driver.id,
+        vehicleId: vehicle.id,
+        plannedDeparture: new Date(candidateStartMs),
+        status: 'Boarding',
+        isFlagged: false,
+        updatedAt: now,
+      });
+      await db.orm.public.Approval.create({
+        tripId: todayTrip.id,
+        operatorId: operator.id,
+        approvalCode: `APR-${dayToken}`,
+        capabilityPassed: true,
+        decision: 'Approved',
+        decidedAt: now,
+      });
+      const r1 = await db.orm.public.Reservation.create({
+        tripId: todayTrip.id,
+        passengerId: passenger.id,
+        seatNo: 1,
+        bookingCode: `SFR-${dayToken}1`,
+        channel: 'Mobile',
+        status: 'Confirmed',
+        updatedAt: now,
+      });
+      await db.orm.public.Payment.create({
+        reservationId: r1.id,
+        amount: '650.00',
+        method: 'MobileMoney',
+        status: 'Paid',
+        txRef: `TB-${dayToken}-01`,
+        updatedAt: now,
+      });
+      const r2 = await db.orm.public.Reservation.create({
+        tripId: todayTrip.id,
+        walkInName: 'Selamawit Tadesse',
+        walkInPhone: '+251911998877',
+        seatNo: 2,
+        bookingCode: `WLK-${dayToken}2`,
+        channel: 'WalkIn',
+        status: 'Confirmed',
+        updatedAt: now,
+      });
+      await db.orm.public.Payment.create({
+        reservationId: r2.id,
+        amount: '650.00',
+        method: 'OperatorCash',
+        status: 'Paid',
+        collectedByOperatorId: operator.id,
+        updatedAt: now,
+      });
+    }
   }
 
   console.log('Seeded Safar driver demo dataset successfully.');

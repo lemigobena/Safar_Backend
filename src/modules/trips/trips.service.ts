@@ -1,13 +1,110 @@
 import { formatDriverTripAlertSms, sendSms } from '../../adapters/ussdSms.adapter.js';
 import { db } from '../../config/db.js';
-import { getEthiopianDayBounds } from '../../utils/ethiopianTime.js';
+import { env } from '../../config/env.js';
+import type { Models } from '../../generated/prisma/contract.d.js';
+import { formatEthiopianDateTime, getEthiopianDayBounds } from '../../utils/ethiopianTime.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
-import { logAudit } from '../audit/audit.service.js';
+import { calculateTripDurationMs } from '../../utils/tripDuration.js';
+import { type DbExecutor, logAudit } from '../audit/audit.service.js';
 import type {
   AnnounceTripInput,
   DriverTripsQueryInput,
   ReportDelayCancelInput,
 } from './trips.schema.js';
+
+const OVERLAP_ACTIVE_STATUSES: readonly Models.public_Trip['status'][] = [
+  'Announced',
+  'Boarding',
+  'Approved',
+  'Delayed',
+  'Departed',
+];
+
+const DELAYABLE_TRIP_STATUSES = new Set<Models.public_Trip['status']>([
+  'Announced',
+  'Boarding',
+  'Approved',
+  'Delayed',
+]);
+
+const NON_CANCELABLE_TRIP_STATUSES = new Set<Models.public_Trip['status']>([
+  'Arrived',
+  'Cancelled',
+  'Departed',
+]);
+
+async function getTripDelayTotalsMap(
+  tripIds: readonly string[],
+  executor: DbExecutor = db,
+): Promise<Map<string, number>> {
+  const totals = new Map<string, number>();
+  if (tripIds.length === 0) return totals;
+
+  const audits = await executor.orm.public.AuditLog.where({
+    entityType: 'Trip',
+    action: 'TRIP_DELAY_REPORTED',
+  })
+    .where((a) => a.entityId.in(tripIds))
+    .all();
+
+  for (const audit of audits) {
+    const val = audit.newValue as { delayMinutes?: unknown } | null;
+    if (val && typeof val.delayMinutes === 'number' && Number.isFinite(val.delayMinutes)) {
+      totals.set(audit.entityId, (totals.get(audit.entityId) ?? 0) + val.delayMinutes);
+    }
+  }
+
+  return totals;
+}
+
+function computeEstimatedDeparture(
+  plannedDeparture: Date,
+  totalDelayMinutes: number,
+  status?: Models.public_Trip['status'],
+): string | null {
+  if (totalDelayMinutes <= 0 || status === 'Cancelled') {
+    return null;
+  }
+  return new Date(plannedDeparture.getTime() + totalDelayMinutes * 60_000).toISOString();
+}
+
+function assertDriverLicenseValidAt(
+  licenseExpiry: Date,
+  targetTime: Date,
+  now: Date,
+): void {
+  if (licenseExpiry.getTime() <= now.getTime()) {
+    throw Errors.forbidden(
+      'LICENSE_EXPIRED',
+      'Driving license has expired. Renew via Station Operator before announcing a trip.',
+    );
+  }
+  if (licenseExpiry.getTime() <= targetTime.getTime()) {
+    throw Errors.forbidden(
+      'LICENSE_EXPIRES_BEFORE_DEPARTURE',
+      'Driving license expires before the planned departure. Renew via Station Operator before announcing a trip.',
+    );
+  }
+}
+
+function assertVehiclePermitValidAt(
+  permitExpiry: Date,
+  targetTime: Date,
+  now: Date,
+): void {
+  if (permitExpiry.getTime() <= now.getTime()) {
+    throw Errors.forbidden(
+      'PERMIT_EXPIRED',
+      'Vehicle operating permit has expired. Renew via Station Operator before announcing a trip.',
+    );
+  }
+  if (permitExpiry.getTime() <= targetTime.getTime()) {
+    throw Errors.forbidden(
+      'PERMIT_EXPIRES_BEFORE_DEPARTURE',
+      'Vehicle operating permit expires before the planned departure. Renew via Station Operator before announcing a trip.',
+    );
+  }
+}
 
 export interface DriverTripSummaryView {
   id: string;
@@ -22,6 +119,8 @@ export interface DriverTripSummaryView {
   plateNo: string;
   plannedDeparture: string;
   actualDeparture: string | null;
+  totalDelayMinutes: number;
+  estimatedDeparture: string | null;
   status: string;
   isFlagged: boolean;
   delayOrCancelNote: string | null;
@@ -55,15 +154,22 @@ export async function listDriverTrips(driverId: string, query: DriverTripsQueryI
     .orderBy((t) => t.plannedDeparture.desc())
     .all();
 
-  const items: DriverTripSummaryView[] = [];
-
-  for (const trip of trips) {
-    if (query.status && trip.status !== query.status) continue;
+  const matchingTrips = trips.filter((trip) => {
+    if (query.status && trip.status !== query.status) return false;
     const depTs = trip.plannedDeparture.getTime();
     if (dayStart !== null && dayEnd !== null && (depTs < dayStart || depTs >= dayEnd)) {
-      continue;
+      return false;
     }
+    const route = trip.route;
+    const vehicle = trip.vehicle;
+    const station = trip.station;
+    return Boolean(route && vehicle && station && route.originStation && route.destinationStation);
+  });
 
+  const delayTotals = await getTripDelayTotalsMap(matchingTrips.map((t) => t.id));
+  const items: DriverTripSummaryView[] = [];
+
+  for (const trip of matchingTrips) {
     const route = trip.route;
     const vehicle = trip.vehicle;
     const station = trip.station;
@@ -85,6 +191,14 @@ export async function listDriverTrips(driverId: string, query: DriverTripsQueryI
       }
     }
 
+    const totalDelayMinutes =
+      trip.status === 'Cancelled' ? 0 : (delayTotals.get(trip.id) ?? 0);
+    const estimatedDeparture = computeEstimatedDeparture(
+      trip.plannedDeparture,
+      totalDelayMinutes,
+      trip.status,
+    );
+
     const capacity = vehicle.seatCapacity;
     items.push({
       id: trip.id,
@@ -99,6 +213,8 @@ export async function listDriverTrips(driverId: string, query: DriverTripsQueryI
       plateNo: vehicle.plateNo,
       plannedDeparture: trip.plannedDeparture.toISOString(),
       actualDeparture: trip.actualDeparture ? trip.actualDeparture.toISOString() : null,
+      totalDelayMinutes,
+      estimatedDeparture,
       status: trip.status,
       isFlagged: trip.isFlagged,
       delayOrCancelNote: trip.delayOrCancelNote,
@@ -135,39 +251,14 @@ export async function announceDriverTrip(driverId: string, input: AnnounceTripIn
   if (!driver.isActive) {
     throw Errors.forbidden('DRIVER_INACTIVE', 'Driver account is inactive');
   }
-  if (driver.licenseExpiry.getTime() <= now.getTime()) {
-    throw Errors.forbidden(
-      'LICENSE_EXPIRED',
-      'Driving license has expired. Renew via Station Operator before announcing a trip.',
-    );
-  }
+  assertDriverLicenseValidAt(driver.licenseExpiry, depDate, now);
 
-  const vehicle = await db.orm.public.Vehicle.where({ id: input.vehicleId })
-    .include('trips', (t) => t.include('approval'))
-    .first();
+  const vehicle = await db.orm.public.Vehicle.where({ id: input.vehicleId }).first();
 
   if (!vehicle || vehicle.driverId !== driverId) {
     throw Errors.notFound('VEHICLE_NOT_FOUND', 'Registered vehicle not found for this driver');
   }
-
-  if (vehicle.permitExpiry.getTime() <= now.getTime()) {
-    throw Errors.forbidden(
-      'PERMIT_EXPIRED',
-      'Vehicle operating permit has expired. Renew via Station Operator before announcing a trip.',
-    );
-  }
-
-  const latestApproval = vehicle.trips
-    .map((t) => t.approval)
-    .filter((a): a is NonNullable<typeof a> => a !== null)
-    .sort((a, b) => b.decidedAt.getTime() - a.decidedAt.getTime())[0];
-
-  if (latestApproval && (!latestApproval.capabilityPassed || latestApproval.decision === 'Rejected')) {
-    throw Errors.forbidden(
-      'APR_COMPLIANCE_BLOCKED',
-      'Latest APR capability check failed. Request Station Operator re-inspection first.',
-    );
-  }
+  assertVehiclePermitValidAt(vehicle.permitExpiry, depDate, now);
 
   const offeredSeats = input.offeredSeats ?? vehicle.seatCapacity;
   if (offeredSeats > vehicle.seatCapacity) {
@@ -195,8 +286,59 @@ export async function announceDriverTrip(driverId: string, input: AnnounceTripIn
   }
 
   const officialFareEtb = decimalToNumber(route.officialFare);
+  const newStartMs = depDate.getTime();
+  const newDurationMs = calculateTripDurationMs(
+    route.distanceKm,
+    env.TRIP_AVERAGE_SPEED_KMH,
+    env.TRIP_DEFAULT_DURATION_MINUTES,
+  );
+  const newEndMs = newStartMs + newDurationMs;
 
   const created = await db.transaction(async (tx) => {
+    // Update the driver row first so concurrent announcements for this driver serialize on the row lock.
+    await tx.orm.public.Driver.where({ id: driverId }).update({ updatedAt: now });
+
+    const candidateTrips = await tx.orm.public.Trip.where((t, { fns }) =>
+      fns.or(t.driverId.eq(driverId), t.vehicleId.eq(vehicle.id)),
+    )
+      .where((t) => t.status.in(OVERLAP_ACTIVE_STATUSES))
+      .include('route', (r) => r.include('originStation').include('destinationStation'))
+      .orderBy((t) => t.plannedDeparture.asc())
+      .all();
+
+    const delayTotals = await getTripDelayTotalsMap(
+      candidateTrips.map((t) => t.id),
+      tx,
+    );
+
+    for (const existing of candidateTrips) {
+      const delayMins = delayTotals.get(existing.id) ?? 0;
+      const existingStartMs = existing.plannedDeparture.getTime() + delayMins * 60_000;
+      const existingDurationMs = calculateTripDurationMs(
+        existing.route?.distanceKm,
+        env.TRIP_AVERAGE_SPEED_KMH,
+        env.TRIP_DEFAULT_DURATION_MINUTES,
+      );
+      const existingEndMs = existingStartMs + existingDurationMs;
+
+      if (newStartMs < existingEndMs && existingStartMs < newEndMs) {
+        const originCity = existing.route?.originStation?.city ?? 'Origin';
+        const destCity = existing.route?.destinationStation?.city ?? 'Destination';
+        const startEat = formatEthiopianDateTime(new Date(existingStartMs));
+        const endEat = formatEthiopianDateTime(new Date(existingEndMs));
+        throw Errors.conflict(
+          'TRIP_OVERLAP',
+          `Trip overlaps with existing ${originCity} -> ${destCity} trip (${startEat} to ${endEat})`,
+          {
+            conflictingTripId: existing.id,
+            route: `${originCity} -> ${destCity}`,
+            startTimeEat: startEat,
+            endTimeEat: endEat,
+          },
+        );
+      }
+    }
+
     const trip = await tx.orm.public.Trip.create({
       routeId: route.id,
       stationId: route.originStationId,
@@ -301,6 +443,15 @@ export async function getDriverTripManifest(driverId: string, tripId: string) {
     throw Errors.notFound('TRIP_RELATIONS_MISSING', 'Trip route or vehicle profile missing');
   }
 
+  const delayTotals = await getTripDelayTotalsMap([trip.id]);
+  const totalDelayMinutes =
+    trip.status === 'Cancelled' ? 0 : (delayTotals.get(trip.id) ?? 0);
+  const estimatedDeparture = computeEstimatedDeparture(
+    trip.plannedDeparture,
+    totalDelayMinutes,
+    trip.status,
+  );
+
   const manifest: ManifestPassengerItem[] = [];
   for (const res of trip.reservations) {
     const isConfirmed = res.status === 'Confirmed';
@@ -338,6 +489,8 @@ export async function getDriverTripManifest(driverId: string, tripId: string) {
       stationName: station.name,
       plateNo: vehicle.plateNo,
       plannedDeparture: trip.plannedDeparture.toISOString(),
+      totalDelayMinutes,
+      estimatedDeparture,
       status: trip.status,
       isFlagged: trip.isFlagged,
       delayOrCancelNote: trip.delayOrCancelNote,
@@ -353,8 +506,6 @@ export async function getDriverTripManifest(driverId: string, tripId: string) {
     manifest,
   };
 }
-
-const NON_MUTABLE_TRIP_STATUSES = new Set(['Arrived', 'Cancelled', 'Departed']);
 
 export async function reportDriverTripDelayOrCancel(
   driverId: string,
@@ -378,118 +529,101 @@ export async function reportDriverTripDelayOrCancel(
     );
   }
 
-  if (NON_MUTABLE_TRIP_STATUSES.has(trip.status)) {
+  if (input.status === 'Delayed') {
+    if (!DELAYABLE_TRIP_STATUSES.has(trip.status)) {
+      throw Errors.conflict(
+        'INVALID_TRIP_STATE',
+        `Cannot mark trip as Delayed when current status is ${trip.status}`,
+        { currentStatus: trip.status },
+      );
+    }
+  } else if (NON_CANCELABLE_TRIP_STATUSES.has(trip.status)) {
     throw Errors.conflict(
       'INVALID_TRIP_STATE',
-      `Cannot mark trip as ${input.status} when current status is ${trip.status}`,
+      `Cannot mark trip as Cancelled when current status is ${trip.status}`,
       { currentStatus: trip.status },
     );
   }
 
-  const note =
-    input.status === 'Delayed'
-      ? `Delayed +${input.delayMinutes}m: ${input.reason}`
-      : `Cancelled: ${input.reason}`;
+  const {
+    resultStatus,
+    note,
+    totalDelayMinutes,
+    estimatedDeparture,
+    refundsInitiated,
+    reservationsCancelled,
+    reservationsToNotify,
+  } = await db.transaction(async (tx) => {
+    // Update updatedAt first to lock the Trip row and observe the latest committed state.
+    const lockedTrip = await tx.orm.public.Trip.where({ id: trip.id }).update({
+      updatedAt: now,
+    });
 
-  const estimatedDeparture =
-    input.status === 'Delayed' && input.delayMinutes !== undefined
-      ? new Date(trip.plannedDeparture.getTime() + input.delayMinutes * 60_000).toISOString()
-      : null;
+    if (!lockedTrip) {
+      throw Errors.notFound('TRIP_NOT_FOUND', 'Trip not found');
+    }
 
-  const { refundsInitiated, reservationsCancelled, reservationsToNotify } =
-    await db.transaction(async (tx) => {
-      const updatedTrip = await tx.orm.public.Trip.where({
-        id: trip.id,
-        status: trip.status,
-      }).update({
-        status: input.status,
-        delayOrCancelNote: note,
-        updatedAt: now,
-      });
-
-      if (!updatedTrip) {
+    if (input.status === 'Delayed') {
+      if (!DELAYABLE_TRIP_STATUSES.has(lockedTrip.status)) {
         throw Errors.conflict(
           'INVALID_TRIP_STATE',
-          `Cannot mark trip as ${input.status} because trip status changed concurrently`,
+          `Cannot mark trip as Delayed because current status is ${lockedTrip.status}`,
+          { currentStatus: lockedTrip.status },
         );
       }
 
-      const reservations = await tx.orm.public.Reservation.where({ tripId: trip.id })
-        .include('passenger')
-        .include('payment')
-        .all();
+      const delayTotals = await getTripDelayTotalsMap([lockedTrip.id], tx);
+      const previousDelayMinutes = delayTotals.get(lockedTrip.id) ?? 0;
+      const addedDelayMinutes = input.delayMinutes ?? 0;
+      const txTotalDelayMinutes = previousDelayMinutes + addedDelayMinutes;
+      const newDeparture = new Date(
+        lockedTrip.plannedDeparture.getTime() + txTotalDelayMinutes * 60_000,
+      );
 
-      const confirmedBeforeUpdate = reservations.filter((res) => res.status === 'Confirmed');
-
-      let txRefundsInitiated = 0;
-      let txReservationsCancelled = 0;
-
-      if (input.status === 'Cancelled') {
-        for (const res of reservations) {
-          if (res.status !== 'Confirmed' && res.status !== 'Locked') {
-            continue;
-          }
-
-          await tx.orm.public.Reservation.where({ id: res.id }).update({
-            status: 'Cancelled',
-            lockedUntil: null,
-            updatedAt: now,
-          });
-          txReservationsCancelled += 1;
-
-          await logAudit(
-            {
-              entityType: 'Reservation',
-              entityId: res.id,
-              action: 'RESERVATION_CANCELLED',
-              oldValue: { status: res.status },
-              newValue: { status: 'Cancelled', reason: input.reason },
-              actorId: driverId,
-              actorRole: 'DRIVER',
-              channel: input.channel,
-            },
-            tx,
-          );
-
-          if (res.payment && res.payment.status === 'Paid') {
-            await tx.orm.public.Payment.where({ id: res.payment.id }).update({
-              status: 'RefundPending',
-              updatedAt: now,
-            });
-            txRefundsInitiated += 1;
-
-            await logAudit(
-              {
-                entityType: 'Payment',
-                entityId: res.payment.id,
-                action: 'PAYMENT_REFUND_INITIATED',
-                oldValue: { status: 'Paid' },
-                newValue: { status: 'RefundPending', reason: input.reason },
-                actorId: driverId,
-                actorRole: 'DRIVER',
-                channel: input.channel,
-              },
-              tx,
-            );
-          }
-        }
+      const driver = await tx.orm.public.Driver.where({ id: driverId }).first();
+      if (!driver) {
+        throw Errors.notFound('DRIVER_NOT_FOUND', 'Driver account not found');
       }
+      assertDriverLicenseValidAt(driver.licenseExpiry, newDeparture, now);
+
+      const vehicle = await tx.orm.public.Vehicle.where({ id: lockedTrip.vehicleId }).first();
+      if (!vehicle) {
+        throw Errors.notFound('VEHICLE_NOT_FOUND', 'Registered vehicle not found');
+      }
+      assertVehiclePermitValidAt(vehicle.permitExpiry, newDeparture, now);
+
+      const nextStatus: Models.public_Trip['status'] =
+        lockedTrip.status === 'Approved' ? 'Approved' : 'Delayed';
+      const txNote = `Delayed +${txTotalDelayMinutes}m: ${input.reason}`;
+      const txEstimatedDeparture = newDeparture.toISOString();
+
+      await tx.orm.public.Trip.where({ id: lockedTrip.id }).update({
+        status: nextStatus,
+        delayOrCancelNote: txNote,
+        updatedAt: now,
+      });
+
+      const reservations = await tx.orm.public.Reservation.where({ tripId: lockedTrip.id })
+        .include('passenger')
+        .all();
+      const confirmedReservations = reservations.filter((res) => res.status === 'Confirmed');
 
       await logAudit(
         {
           entityType: 'Trip',
-          entityId: trip.id,
-          action: input.status === 'Delayed' ? 'TRIP_DELAY_REPORTED' : 'TRIP_CANCELLED',
+          entityId: lockedTrip.id,
+          action: 'TRIP_DELAY_REPORTED',
           oldValue: {
-            status: trip.status,
-            delayOrCancelNote: trip.delayOrCancelNote,
+            status: lockedTrip.status,
+            delayOrCancelNote: lockedTrip.delayOrCancelNote,
           },
           newValue: {
-            status: input.status,
-            delayOrCancelNote: note,
-            delayMinutes: input.delayMinutes ?? null,
-            refundsInitiated: txRefundsInitiated,
-            reservationsCancelled: txReservationsCancelled,
+            status: nextStatus,
+            delayOrCancelNote: txNote,
+            delayMinutes: addedDelayMinutes,
+            totalDelayMinutes: txTotalDelayMinutes,
+            refundsInitiated: 0,
+            reservationsCancelled: 0,
           },
           actorId: driverId,
           actorRole: 'DRIVER',
@@ -499,11 +633,123 @@ export async function reportDriverTripDelayOrCancel(
       );
 
       return {
-        refundsInitiated: txRefundsInitiated,
-        reservationsCancelled: txReservationsCancelled,
-        reservationsToNotify: confirmedBeforeUpdate,
+        resultStatus: nextStatus,
+        note: txNote,
+        totalDelayMinutes: txTotalDelayMinutes,
+        estimatedDeparture: txEstimatedDeparture,
+        refundsInitiated: 0,
+        reservationsCancelled: 0,
+        reservationsToNotify: confirmedReservations,
       };
+    }
+
+    if (NON_CANCELABLE_TRIP_STATUSES.has(lockedTrip.status)) {
+      throw Errors.conflict(
+        'INVALID_TRIP_STATE',
+        `Cannot mark trip as Cancelled because current status is ${lockedTrip.status}`,
+        { currentStatus: lockedTrip.status },
+      );
+    }
+
+    const txNote = `Cancelled: ${input.reason}`;
+    await tx.orm.public.Trip.where({ id: lockedTrip.id }).update({
+      status: 'Cancelled',
+      delayOrCancelNote: txNote,
+      updatedAt: now,
     });
+
+    const reservations = await tx.orm.public.Reservation.where({ tripId: lockedTrip.id })
+      .include('passenger')
+      .include('payment')
+      .all();
+
+    const confirmedBeforeUpdate = reservations.filter((res) => res.status === 'Confirmed');
+
+    let txRefundsInitiated = 0;
+    let txReservationsCancelled = 0;
+
+    for (const res of reservations) {
+      if (res.status !== 'Confirmed' && res.status !== 'Locked') {
+        continue;
+      }
+
+      await tx.orm.public.Reservation.where({ id: res.id }).update({
+        status: 'Cancelled',
+        lockedUntil: null,
+        updatedAt: now,
+      });
+      txReservationsCancelled += 1;
+
+      await logAudit(
+        {
+          entityType: 'Reservation',
+          entityId: res.id,
+          action: 'RESERVATION_CANCELLED',
+          oldValue: { status: res.status },
+          newValue: { status: 'Cancelled', reason: input.reason },
+          actorId: driverId,
+          actorRole: 'DRIVER',
+          channel: input.channel,
+        },
+        tx,
+      );
+
+      if (res.payment && res.payment.status === 'Paid') {
+        await tx.orm.public.Payment.where({ id: res.payment.id }).update({
+          status: 'RefundPending',
+          updatedAt: now,
+        });
+        txRefundsInitiated += 1;
+
+        await logAudit(
+          {
+            entityType: 'Payment',
+            entityId: res.payment.id,
+            action: 'PAYMENT_REFUND_INITIATED',
+            oldValue: { status: 'Paid' },
+            newValue: { status: 'RefundPending', reason: input.reason },
+            actorId: driverId,
+            actorRole: 'DRIVER',
+            channel: input.channel,
+          },
+          tx,
+        );
+      }
+    }
+
+    await logAudit(
+      {
+        entityType: 'Trip',
+        entityId: lockedTrip.id,
+        action: 'TRIP_CANCELLED',
+        oldValue: {
+          status: lockedTrip.status,
+          delayOrCancelNote: lockedTrip.delayOrCancelNote,
+        },
+        newValue: {
+          status: 'Cancelled',
+          delayOrCancelNote: txNote,
+          delayMinutes: null,
+          refundsInitiated: txRefundsInitiated,
+          reservationsCancelled: txReservationsCancelled,
+        },
+        actorId: driverId,
+        actorRole: 'DRIVER',
+        channel: input.channel,
+      },
+      tx,
+    );
+
+    return {
+      resultStatus: 'Cancelled' as const,
+      note: txNote,
+      totalDelayMinutes: 0,
+      estimatedDeparture: null,
+      refundsInitiated: txRefundsInitiated,
+      reservationsCancelled: txReservationsCancelled,
+      reservationsToNotify: confirmedBeforeUpdate,
+    };
+  });
 
   const origin = trip.route?.originStation?.city ?? 'Origin';
   const destination = trip.route?.destinationStation?.city ?? 'Destination';
@@ -521,6 +767,7 @@ export async function reportDriverTripDelayOrCancel(
       destination,
       plannedDeparture: trip.plannedDeparture,
       ...(input.delayMinutes !== undefined ? { delayMinutes: input.delayMinutes } : {}),
+      ...(input.status === 'Delayed' ? { totalDelayMinutes, estimatedDeparture } : {}),
       reason: input.reason,
       bookingCode: res.bookingCode,
     });
@@ -553,8 +800,9 @@ export async function reportDriverTripDelayOrCancel(
 
   return {
     tripId: trip.id,
-    status: input.status,
+    status: resultStatus,
     delayOrCancelNote: note,
+    totalDelayMinutes,
     estimatedDeparture,
     notificationsSent,
     refundsInitiated,

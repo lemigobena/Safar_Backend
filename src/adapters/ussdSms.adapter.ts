@@ -34,6 +34,8 @@ export interface DriverTripAlertSmsParams {
   destination: string;
   plannedDeparture: Date | string;
   delayMinutes?: number;
+  totalDelayMinutes?: number;
+  estimatedDeparture?: Date | string | null;
   reason: string;
   bookingCode: string;
 }
@@ -69,18 +71,29 @@ function formatDepartureShort(value: Date | string): string {
 }
 
 export function formatDriverTripAlertSms(params: DriverTripAlertSmsParams): string {
-  const dep = formatDepartureShort(params.plannedDeparture);
-  const mins = params.delayMinutes ?? 0;
+  const totalMins = params.totalDelayMinutes ?? params.delayMinutes ?? 0;
 
   if (params.event === 'DELAYED') {
+    const plannedDate =
+      typeof params.plannedDeparture === 'string'
+        ? new Date(params.plannedDeparture)
+        : params.plannedDeparture;
+    const resolvedNewDep =
+      params.estimatedDeparture != null
+        ? params.estimatedDeparture
+        : Number.isNaN(plannedDate.getTime())
+          ? params.plannedDeparture
+          : new Date(plannedDate.getTime() + totalMins * 60_000);
+    const newDep = formatDepartureShort(resolvedNewDep);
+
     switch (params.lang) {
       case 'AM':
-        return `ሳፋር ማሳሰቢያ: ጉዞዎ (${params.origin} -> ${params.destination}፣ ኮድ ${params.bookingCode}) በ${mins} ደቂቃ ዘግይቷል። ምክንያት: ${params.reason}። የታቀደ ሰዓት: ${dep}።`;
+        return `ሳፋር ማሳሰቢያ: ጉዞዎ (${params.origin} -> ${params.destination}፣ ኮድ ${params.bookingCode}) በጠቅላላው በ${totalMins} ደቂቃ ዘግይቷል። ምክንያት: ${params.reason}። አዲሱ መነሻ ሰዓት: ${newDep}።`;
       case 'AO':
-        return `Beeksisa Safar: Imalli keessan (${params.origin} -> ${params.destination}, koodii ${params.bookingCode}) daqiiqaa ${mins} turuu danda'a. Sababa: ${params.reason}. Yeroo karoorfame: ${dep}.`;
+        return `Beeksisa Safar: Imalli keessan (${params.origin} -> ${params.destination}, koodii ${params.bookingCode}) walumaagalatti daqiiqaa ${totalMins} tureera. Sababa: ${params.reason}. Yeroo ka'umsaa haaraa: ${newDep}.`;
       case 'EN':
       default:
-        return `Safar Alert: Your trip (${params.origin} -> ${params.destination}, code ${params.bookingCode}) is delayed by ${mins}m. Reason: ${params.reason}. Scheduled: ${dep}.`;
+        return `Safar Alert: Your trip (${params.origin} -> ${params.destination}, code ${params.bookingCode}) is delayed by ${totalMins}m total. Reason: ${params.reason}. New departure: ${newDep}.`;
     }
   }
 
@@ -365,14 +378,15 @@ export async function handleUssdRequest(input: UssdRequestInput): Promise<UssdRe
     }
 
     const vehicles = await getDriverVehicles(driver.id);
-    const validVehicle = vehicles.find(
-      (v) => v.isPermitValid && v.complianceStatus === 'VERIFIED',
-    );
+    const depTs = depDate.getTime();
+    const validVehicle =
+      vehicles.find((v) => v.isPermitValid && new Date(v.permitExpiry).getTime() > depTs) ??
+      vehicles.find((v) => v.isPermitValid);
     if (!validVehicle) {
       return makeUssdResponse(
         input.sessionId,
         'END',
-        'No compliant vehicle with a valid permit found for trip announcement.',
+        'No vehicle with a valid operating permit found for trip announcement.',
         lang,
       );
     }
@@ -429,18 +443,18 @@ export async function handleUssdRequest(input: UssdRequestInput): Promise<UssdRe
 
   // 4. Report Delay / Cancel
   if (action === '4') {
-    const trips = (await listDriverTrips(driver.id, {})).filter(
-      (item) => !['Arrived', 'Cancelled', 'Departed'].includes(item.status),
+    const trips = (await listDriverTrips(driver.id, {})).filter((item) =>
+      ['Announced', 'Boarding', 'Approved', 'Delayed'].includes(item.status),
     );
     if (trips.length === 0) {
       return makeUssdResponse(input.sessionId, 'END', t.noActiveTrips, lang);
     }
 
     if (driverTokens.length === 1) {
-      const lines = trips.slice(0, 5).map(
-        (item, idx) =>
-          `${idx + 1}. ${item.origin}->${item.destination} (${formatDepartureShort(item.plannedDeparture)})`,
-      );
+      const lines = trips.slice(0, 5).map((item, idx) => {
+        const displayDep = item.estimatedDeparture ?? item.plannedDeparture;
+        return `${idx + 1}. ${item.origin}->${item.destination} (${formatDepartureShort(displayDep)})`;
+      });
       return makeUssdResponse(
         input.sessionId,
         'CON',
@@ -464,19 +478,36 @@ export async function handleUssdRequest(input: UssdRequestInput): Promise<UssdRe
       return makeUssdResponse(input.sessionId, 'END', t.invalidOption, lang);
     }
 
-    const result = await reportDriverTripDelayOrCancel(driver.id, chosenTrip.id, {
-      status: updateChoice === '1' ? 'Delayed' : 'Cancelled',
-      reason: updateChoice === '1' ? 'Traffic / Highway delay reported via *842#' : 'Cancelled by driver via *842#',
-      ...(updateChoice === '1' ? { delayMinutes: 30 } : {}),
-      channel: 'USSD',
-    });
+    try {
+      const result = await reportDriverTripDelayOrCancel(driver.id, chosenTrip.id, {
+        status: updateChoice === '1' ? 'Delayed' : 'Cancelled',
+        reason:
+          updateChoice === '1'
+            ? 'Traffic / Highway delay reported via *842#'
+            : 'Cancelled by driver via *842#',
+        ...(updateChoice === '1' ? { delayMinutes: 30 } : {}),
+        channel: 'USSD',
+      });
 
-    return makeUssdResponse(
-      input.sessionId,
-      'END',
-      `Trip updated: ${result.status}.\nBooked passengers notified via SMS (${result.notificationsSent} sent).`,
-      lang,
-    );
+      if (updateChoice === '1' && result.estimatedDeparture) {
+        return makeUssdResponse(
+          input.sessionId,
+          'END',
+          `Trip updated: ${result.status} (+${result.totalDelayMinutes}m total).\nNew departure: ${formatDepartureShort(result.estimatedDeparture)}.\nBooked passengers notified via SMS (${result.notificationsSent} sent).`,
+          lang,
+        );
+      }
+
+      return makeUssdResponse(
+        input.sessionId,
+        'END',
+        `Trip updated: ${result.status}.\nBooked passengers notified via SMS (${result.notificationsSent} sent).`,
+        lang,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to update trip';
+      return makeUssdResponse(input.sessionId, 'END', msg, lang);
+    }
   }
 
   return makeUssdResponse(input.sessionId, 'END', t.invalidOption, lang);
