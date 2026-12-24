@@ -9,19 +9,24 @@ import type {
   VerifyWebhookInput,
 } from './developers.schema.js';
 import {
+  getDeveloperLogsSnapshot,
   getDiagnosticsOverview,
   getGatewayHealthReport,
   getRuntimeTelemetry,
-  getSystemConfig,
+  getSystemConfigHydrated,
+  listManagedServices,
   listSimulatedSmsOutbox,
   listTopTierAccounts,
   provisionTopTierAccount,
   simulateDeveloperUssd,
+  startManagedService,
+  stopManagedService,
   testWebhookSignature,
   toggleTopTierAccountStatus,
   triggerManualSeatLockSweep,
   unlockTopTierAccount,
   updateSystemConfig,
+  type ManagedServiceInfo,
 } from './developers.service.js';
 
 export const getDiagnosticsHandler: RequestHandler = async (_req, res) => {
@@ -34,6 +39,11 @@ export const getRuntimeTelemetryHandler: RequestHandler = async (_req, res) => {
   sendSuccess(res, telemetry, 200);
 };
 
+export const getDeveloperLogsHandler: RequestHandler = async (_req, res) => {
+  const snapshot = await getDeveloperLogsSnapshot();
+  sendSuccess(res, snapshot, 200);
+};
+
 export const getGatewaysHandler: RequestHandler = async (req, res) => {
   const query = (req.validated?.query ?? req.query) as { simulateTimeout?: 'true' | 'false' };
   const report = await getGatewayHealthReport({
@@ -43,7 +53,31 @@ export const getGatewaysHandler: RequestHandler = async (req, res) => {
 };
 
 export const getConfigHandler: RequestHandler = async (_req, res) => {
-  sendSuccess(res, getSystemConfig(), 200);
+  const cfg = await getSystemConfigHydrated();
+  sendSuccess(res, cfg, 200);
+};
+
+export const listServicesHandler: RequestHandler = async (_req, res) => {
+  const services = await listManagedServices();
+  sendSuccess(res, { services }, 200);
+};
+
+export const stopServiceHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const params = (req.validated?.params ?? req.params) as { id: ManagedServiceInfo['id'] };
+  const service = await stopManagedService(params.id, req.user.id);
+  sendSuccess(res, service, 200);
+};
+
+export const startServiceHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const params = (req.validated?.params ?? req.params) as { id: ManagedServiceInfo['id'] };
+  const service = await startManagedService(params.id, req.user.id);
+  sendSuccess(res, service, 200);
 };
 
 export const updateConfigHandler: RequestHandler = async (req, res) => {

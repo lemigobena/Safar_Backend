@@ -4,13 +4,17 @@ import { requireRoles } from '../../middlewares/rbac.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
 import {
   getConfigHandler,
+  getDeveloperLogsHandler,
   getDiagnosticsHandler,
   getGatewaysHandler,
   getRuntimeTelemetryHandler,
   getSmsOutboxHandler,
   listAccountsHandler,
+  listServicesHandler,
   provisionAccountHandler,
   simulateUssdHandler,
+  startServiceHandler,
+  stopServiceHandler,
   toggleAccountStatusHandler,
   triggerSeatLockSweepHandler,
   unlockAccountHandler,
@@ -21,6 +25,7 @@ import {
   accountParamsSchema,
   gatewayHealthQuerySchema,
   provisionAccountSchema,
+  serviceParamsSchema,
   simulateUssdSchema,
   toggleAccountStatusSchema,
   unlockAccountSchema,
@@ -35,6 +40,7 @@ router.use(authenticate, requireRoles('DEVELOPER'));
 router.get('/', getDiagnosticsHandler);
 router.get('/diagnostics', getDiagnosticsHandler);
 router.get('/runtime', getRuntimeTelemetryHandler);
+router.get('/logs', getDeveloperLogsHandler);
 router.get('/gateways', validate({ query: gatewayHealthQuerySchema }), getGatewaysHandler);
 router.post('/gateways/verify-webhook', validate({ body: verifyWebhookSchema }), verifyWebhookHandler);
 router.get('/sms-outbox', getSmsOutboxHandler);
@@ -42,6 +48,9 @@ router.post('/ussd/simulate', validate({ body: simulateUssdSchema }), simulateUs
 router.post('/jobs/seat-lock-sweep', triggerSeatLockSweepHandler);
 router.get('/config', getConfigHandler);
 router.patch('/config', validate({ body: updateDeveloperConfigSchema }), updateConfigHandler);
+router.get('/services', listServicesHandler);
+router.post('/services/:id/stop', validate({ params: serviceParamsSchema }), stopServiceHandler);
+router.post('/services/:id/start', validate({ params: serviceParamsSchema }), startServiceHandler);
 router.get('/accounts', listAccountsHandler);
 router.post('/accounts', validate({ body: provisionAccountSchema }), provisionAccountHandler);
 router.patch(

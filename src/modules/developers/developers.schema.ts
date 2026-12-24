@@ -13,6 +13,22 @@ export const updateDeveloperConfigSchema = z
       .trim()
       .regex(/^\*\d+#$/, 'USSD shortcode must match *digits# (e.g. *842#)')
       .optional(),
+    maxHoldsPerPassenger: z.coerce.number().int().min(1).max(20).optional(),
+    webhookGraceSeconds: z.coerce.number().int().min(15).max(900).optional(),
+    jwtAccessTtlMinutes: z.coerce.number().int().min(5).max(10080).optional(),
+    apiRateLimitPerMin: z.coerce.number().int().min(30).max(2000).optional(),
+    authRateLimitPer15m: z.coerce.number().int().min(5).max(200).optional(),
+    corsOrigins: z.string().trim().max(1000).optional(),
+    defaultLanguage: z.enum(['EN', 'AM', 'AO']).optional(),
+    gatewayMode: z.enum(['simulated', 'live']).optional(),
+    smsRetryAttempts: z.coerce.number().int().min(0).max(10).optional(),
+    allowWalkInBookings: z.boolean().optional(),
+    enforceHmacSignatures: z.boolean().optional(),
+    verboseRequestLogging: z.boolean().optional(),
+    auditRetentionDays: z.coerce.number().int().min(30).max(3650).optional(),
+    logRetentionDays: z.coerce.number().int().min(7).max(365).optional(),
+    metricsIntervalSeconds: z.coerce.number().int().min(5).max(300).optional(),
+    slowQueryThresholdMs: z.coerce.number().int().min(50).max(10000).optional(),
   })
   .strict()
   .refine((data) => Object.keys(data).length > 0, {
@@ -79,6 +95,22 @@ export const verifyWebhookSchema = z
     provider: z.enum(['TELEBIRR', 'CBE_BIRR']),
     rawPayload: z.string().min(2, 'JSON payload string is required').max(10_000),
     signature: z.string().trim().optional(),
+  })
+  .strict();
+
+export const serviceParamsSchema = z
+  .object({
+    id: z.enum([
+      'backend',
+      'postgres',
+      'developer-web',
+      'station-operator',
+      'station-manager',
+      'regional-manager',
+      'federal-manager',
+      'passenger-mobile',
+      'driver-mobile',
+    ]),
   })
   .strict();
 
