@@ -72,8 +72,53 @@ function formatDepartureShort(value: Date | string): string {
   return formatEthiopianDateTime(date);
 }
 
+const TRAFFIC_HIGHWAY_REASON: Record<LanguageCode, string> = {
+  EN: 'Traffic / Highway',
+  AM: 'የትራፊክ መጨናነቅ / አውራ ጎዳና',
+  AO: 'Tiraafika / Daandii Guddaa',
+};
+
+const DRIVER_TRIP_ALERT_REASONS = new Map<string, Record<LanguageCode, string>>([
+  ['traffic / highway', TRAFFIC_HIGHWAY_REASON],
+  [
+    'mechanical check',
+    {
+      EN: 'Mechanical Check',
+      AM: 'የሜካኒክ ምርመራ',
+      AO: "Sakatta'iinsa Makaanikaa",
+    },
+  ],
+  [
+    'road / weather',
+    {
+      EN: 'Road / Weather',
+      AM: 'የመንገድ / የአየር ሁኔታ',
+      AO: 'Haala Daandii / Qilleensaa',
+    },
+  ],
+  ['traffic / highway delay reported via *842#', TRAFFIC_HIGHWAY_REASON],
+  [
+    'cancelled by driver via *842#',
+    {
+      EN: 'Cancelled by driver',
+      AM: 'በአሽከርካሪው ተሰርዟል',
+      AO: 'Konkolaachisaan haqame',
+    },
+  ],
+]);
+
+/** Translates a known driver trip delay or cancellation reason into `lang`, preserving custom reasons unchanged. */
+export function translateDriverTripAlertReason(reason: string, lang: LanguageCode): string {
+  const translations = DRIVER_TRIP_ALERT_REASONS.get(reason.trim().toLowerCase());
+  if (!translations) {
+    return reason;
+  }
+  return translations[lang] ?? translations.EN;
+}
+
 export function formatDriverTripAlertSms(params: DriverTripAlertSmsParams): string {
   const totalMins = params.totalDelayMinutes ?? params.delayMinutes ?? 0;
+  const reason = translateDriverTripAlertReason(params.reason, params.lang);
 
   if (params.event === 'DELAYED') {
     const plannedDate =
@@ -90,23 +135,23 @@ export function formatDriverTripAlertSms(params: DriverTripAlertSmsParams): stri
 
     switch (params.lang) {
       case 'AM':
-        return `ሳፋር ማሳሰቢያ: ጉዞዎ (${params.origin} -> ${params.destination}፣ ኮድ ${params.bookingCode}) በጠቅላላው በ${totalMins} ደቂቃ ዘግይቷል። ምክንያት: ${params.reason}። አዲሱ መነሻ ሰዓት: ${newDep}።`;
+        return `ሳፋር ማሳሰቢያ: ጉዞዎ (${params.origin} -> ${params.destination}፣ ኮድ ${params.bookingCode}) በጠቅላላው በ${totalMins} ደቂቃ ዘግይቷል። ምክንያት: ${reason}። አዲሱ መነሻ ሰዓት: ${newDep}።`;
       case 'AO':
-        return `Beeksisa Safar: Imalli keessan (${params.origin} -> ${params.destination}, koodii ${params.bookingCode}) walumaagalatti daqiiqaa ${totalMins} tureera. Sababa: ${params.reason}. Yeroo ka'umsaa haaraa: ${newDep}.`;
+        return `Beeksisa Safar: Imalli keessan (${params.origin} -> ${params.destination}, koodii ${params.bookingCode}) walumaagalatti daqiiqaa ${totalMins} tureera. Sababa: ${reason}. Yeroo ka'umsaa haaraa: ${newDep}.`;
       case 'EN':
       default:
-        return `Safar Alert: Your trip (${params.origin} -> ${params.destination}, code ${params.bookingCode}) is delayed by ${totalMins}m total. Reason: ${params.reason}. New departure: ${newDep}.`;
+        return `Safar Alert: Your trip (${params.origin} -> ${params.destination}, code ${params.bookingCode}) is delayed by ${totalMins}m total. Reason: ${reason}. New departure: ${newDep}.`;
     }
   }
 
   switch (params.lang) {
     case 'AM':
-      return `ሳፋር ማሳሰቢያ: ጉዞዎ (${params.origin} -> ${params.destination}፣ ኮድ ${params.bookingCode}) ተሰርዟል። ምክንያት: ${params.reason}። ተመላሽ ገንዘብ በሂደት ላይ ነው።`;
+      return `ሳፋር ማሳሰቢያ: ጉዞዎ (${params.origin} -> ${params.destination}፣ ኮድ ${params.bookingCode}) ተሰርዟል። ምክንያት: ${reason}። ተመላሽ ገንዘብ በሂደት ላይ ነው።`;
     case 'AO':
-      return `Beeksisa Safar: Imalli keessan (${params.origin} -> ${params.destination}, koodii ${params.bookingCode}) haqameera. Sababa: ${params.reason}. Deebiin kaffaltii adeemsarra jira.`;
+      return `Beeksisa Safar: Imalli keessan (${params.origin} -> ${params.destination}, koodii ${params.bookingCode}) haqameera. Sababa: ${reason}. Deebiin kaffaltii adeemsarra jira.`;
     case 'EN':
     default:
-      return `Safar Alert: Your trip (${params.origin} -> ${params.destination}, code ${params.bookingCode}) has been cancelled. Reason: ${params.reason}. Refund tracking initiated.`;
+      return `Safar Alert: Your trip (${params.origin} -> ${params.destination}, code ${params.bookingCode}) has been cancelled. Reason: ${reason}. Refund tracking initiated.`;
   }
 }
 
