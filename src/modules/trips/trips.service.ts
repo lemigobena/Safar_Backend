@@ -7,6 +7,7 @@ import { decimalToNumber, Errors } from '../../utils/response.js';
 import { calculateTripDurationMs } from '../../utils/tripDuration.js';
 import { type DbExecutor, logAudit } from '../audit/audit.service.js';
 import type {
+  AnnounceRoundTripInput,
   AnnounceTripInput,
   DriverTripsQueryInput,
   ReportDelayCancelInput,
@@ -257,8 +258,45 @@ export async function listDriverTrips(driverId: string, query: DriverTripsQueryI
   return items;
 }
 
-export async function announceDriverTrip(driverId: string, input: AnnounceTripInput) {
-  const now = new Date();
+interface TripTimeInterval {
+  startMs: number;
+  endMs: number;
+}
+
+interface AnnouncedTripSpec {
+  routeId: string;
+  stationId: string;
+  driverId: string;
+  vehicleId: string;
+  plateNo: string;
+  plannedDeparture: Date;
+  offeredSeats: number;
+  officialFareEtb: number;
+  channel: 'Mobile' | 'USSD';
+  now: Date;
+  leg?: 'going' | 'return';
+}
+
+interface CreatedTripRow {
+  id: string;
+  routeId: string;
+  stationId: string;
+  vehicleId: string;
+  plannedDeparture: Date;
+  status: Models.public_Trip['status'];
+  isFlagged: boolean;
+}
+
+interface StationSummary {
+  city: string;
+  name: string;
+}
+
+async function validateAnnounceTripBase(
+  driverId: string,
+  input: AnnounceTripInput,
+  now: Date,
+) {
   const depDate = new Date(input.plannedDeparture);
 
   if (Number.isNaN(depDate.getTime()) || depDate.getTime() <= now.getTime()) {
@@ -309,43 +347,55 @@ export async function announceDriverTrip(driverId: string, input: AnnounceTripIn
     );
   }
 
-  const officialFareEtb = decimalToNumber(route.officialFare);
-  const newStartMs = depDate.getTime();
-  const newDurationMs = calculateTripDurationMs(
-    route.distanceKm,
-    env.TRIP_AVERAGE_SPEED_KMH,
-    env.TRIP_DEFAULT_DURATION_MINUTES,
+  return {
+    depDate,
+    driver,
+    vehicle,
+    offeredSeats,
+    route,
+    originStation: route.originStation,
+    destinationStation: route.destinationStation,
+    officialFareEtb: decimalToNumber(route.officialFare),
+  };
+}
+
+async function assertNoTripOverlap(
+  tx: DbExecutor,
+  driverId: string,
+  vehicleId: string,
+  intervals: readonly TripTimeInterval[],
+): Promise<void> {
+  const candidateTrips = await tx.orm.public.Trip.where((t, { fns }) =>
+    fns.or(t.driverId.eq(driverId), t.vehicleId.eq(vehicleId)),
+  )
+    .where((t) => t.status.in(OVERLAP_ACTIVE_STATUSES))
+    .include('route', (r) => r.include('originStation').include('destinationStation'))
+    .orderBy((t) => t.plannedDeparture.asc())
+    .all();
+
+  const delayTotals = await getTripDelayTotalsMap(
+    candidateTrips.map((t) => t.id),
+    tx,
   );
-  const newEndMs = newStartMs + newDurationMs;
 
-  const created = await db.transaction(async (tx) => {
-    // Update the driver row first so concurrent announcements for this driver serialize on the row lock.
-    await tx.orm.public.Driver.where({ id: driverId }).update({ updatedAt: now });
-
-    const candidateTrips = await tx.orm.public.Trip.where((t, { fns }) =>
-      fns.or(t.driverId.eq(driverId), t.vehicleId.eq(vehicle.id)),
-    )
-      .where((t) => t.status.in(OVERLAP_ACTIVE_STATUSES))
-      .include('route', (r) => r.include('originStation').include('destinationStation'))
-      .orderBy((t) => t.plannedDeparture.asc())
-      .all();
-
-    const delayTotals = await getTripDelayTotalsMap(
-      candidateTrips.map((t) => t.id),
-      tx,
+  const existingWindows = candidateTrips.map((existing) => {
+    const delayMins = delayTotals.get(existing.id) ?? 0;
+    const startMs = existing.plannedDeparture.getTime() + delayMins * 60_000;
+    const durationMs = calculateTripDurationMs(
+      existing.route?.distanceKm,
+      env.TRIP_AVERAGE_SPEED_KMH,
+      env.TRIP_DEFAULT_DURATION_MINUTES,
     );
+    return {
+      existing,
+      startMs,
+      endMs: startMs + durationMs,
+    };
+  });
 
-    for (const existing of candidateTrips) {
-      const delayMins = delayTotals.get(existing.id) ?? 0;
-      const existingStartMs = existing.plannedDeparture.getTime() + delayMins * 60_000;
-      const existingDurationMs = calculateTripDurationMs(
-        existing.route?.distanceKm,
-        env.TRIP_AVERAGE_SPEED_KMH,
-        env.TRIP_DEFAULT_DURATION_MINUTES,
-      );
-      const existingEndMs = existingStartMs + existingDurationMs;
-
-      if (newStartMs < existingEndMs && existingStartMs < newEndMs) {
+  for (const interval of intervals) {
+    for (const { existing, startMs: existingStartMs, endMs: existingEndMs } of existingWindows) {
+      if (interval.startMs < existingEndMs && existingStartMs < interval.endMs) {
         const originCity = existing.route?.originStation?.city ?? 'Origin';
         const destCity = existing.route?.destinationStation?.city ?? 'Destination';
         const startEat = formatEthiopianDateTime(new Date(existingStartMs));
@@ -362,58 +412,85 @@ export async function announceDriverTrip(driverId: string, input: AnnounceTripIn
         );
       }
     }
+  }
+}
 
+async function createAndAuditAnnouncedTrips(
+  tx: DbExecutor,
+  specs: readonly AnnouncedTripSpec[],
+): Promise<CreatedTripRow[]> {
+  const createdEntries: Array<{ spec: AnnouncedTripSpec; trip: CreatedTripRow }> = [];
+
+  for (const spec of specs) {
     const trip = await tx.orm.public.Trip.create({
-      routeId: route.id,
-      stationId: route.originStationId,
-      driverId,
-      vehicleId: vehicle.id,
-      plannedDeparture: depDate,
+      routeId: spec.routeId,
+      stationId: spec.stationId,
+      driverId: spec.driverId,
+      vehicleId: spec.vehicleId,
+      plannedDeparture: spec.plannedDeparture,
       status: 'Announced',
       isFlagged: false,
-      updatedAt: now,
+      updatedAt: spec.now,
     });
+    createdEntries.push({ spec, trip });
+  }
+
+  for (const [index, entry] of createdEntries.entries()) {
+    const pairedEntry =
+      createdEntries.length === 2 ? createdEntries[index === 0 ? 1 : 0] : undefined;
 
     await logAudit(
       {
         entityType: 'Trip',
-        entityId: trip.id,
+        entityId: entry.trip.id,
         action: 'TRIP_ANNOUNCED',
         newValue: {
-          routeId: route.id,
-          stationId: route.originStationId,
-          vehicleId: vehicle.id,
-          plateNo: vehicle.plateNo,
-          plannedDeparture: depDate.toISOString(),
-          offeredSeats,
-          officialFareEtb,
+          routeId: entry.spec.routeId,
+          stationId: entry.spec.stationId,
+          vehicleId: entry.spec.vehicleId,
+          plateNo: entry.spec.plateNo,
+          plannedDeparture: entry.spec.plannedDeparture.toISOString(),
+          offeredSeats: entry.spec.offeredSeats,
+          officialFareEtb: entry.spec.officialFareEtb,
           status: 'Announced',
+          ...(pairedEntry !== undefined ? { pairedTripId: pairedEntry.trip.id } : {}),
+          ...(entry.spec.leg !== undefined ? { leg: entry.spec.leg } : {}),
         },
-        actorId: driverId,
+        actorId: entry.spec.driverId,
         actorRole: 'DRIVER',
-        channel: input.channel,
+        channel: entry.spec.channel,
       },
       tx,
     );
+  }
 
-    return trip;
-  });
+  return createdEntries.map((entry) => entry.trip);
+}
 
+function mapAnnouncedTripResponse(params: {
+  trip: CreatedTripRow;
+  originStation: StationSummary;
+  destinationStation: StationSummary;
+  vehicle: { plateNo: string; seatCapacity: number };
+  offeredSeats: number;
+  officialFareEtb: number;
+}) {
+  const { trip, originStation, destinationStation, vehicle, offeredSeats, officialFareEtb } = params;
   return {
-    id: created.id,
-    routeId: created.routeId,
-    origin: route.originStation.city,
-    originStationName: route.originStation.name,
-    destination: route.destinationStation.city,
-    destinationStationName: route.destinationStation.name,
-    stationId: created.stationId,
-    stationName: route.originStation.name,
-    vehicleId: created.vehicleId,
+    id: trip.id,
+    routeId: trip.routeId,
+    origin: originStation.city,
+    originStationName: originStation.name,
+    destination: destinationStation.city,
+    destinationStationName: destinationStation.name,
+    stationId: trip.stationId,
+    stationName: originStation.name,
+    vehicleId: trip.vehicleId,
     plateNo: vehicle.plateNo,
-    plannedDeparture: created.plannedDeparture.toISOString(),
+    plannedDeparture: trip.plannedDeparture.toISOString(),
     actualDeparture: null,
-    status: created.status,
-    isFlagged: created.isFlagged,
+    status: trip.status,
+    isFlagged: trip.isFlagged,
     delayOrCancelNote: null,
     officialFareEtb,
     capacity: vehicle.seatCapacity,
@@ -425,6 +502,210 @@ export async function announceDriverTrip(driverId: string, input: AnnounceTripIn
     approvalDecision: null,
     approvalReason: null,
     channelSync: ['Web', 'Mobile', 'USSD'] as const,
+  };
+}
+
+export async function announceDriverTrip(driverId: string, input: AnnounceTripInput) {
+  const now = new Date();
+  const {
+    depDate,
+    vehicle,
+    offeredSeats,
+    route,
+    originStation,
+    destinationStation,
+    officialFareEtb,
+  } = await validateAnnounceTripBase(driverId, input, now);
+
+  const newStartMs = depDate.getTime();
+  const newDurationMs = calculateTripDurationMs(
+    route.distanceKm,
+    env.TRIP_AVERAGE_SPEED_KMH,
+    env.TRIP_DEFAULT_DURATION_MINUTES,
+  );
+  const newInterval: TripTimeInterval = {
+    startMs: newStartMs,
+    endMs: newStartMs + newDurationMs,
+  };
+
+  const created = await db.transaction(async (tx) => {
+    // Update the driver row first so concurrent announcements for this driver serialize on the row lock.
+    await tx.orm.public.Driver.where({ id: driverId }).update({ updatedAt: now });
+
+    await assertNoTripOverlap(tx, driverId, vehicle.id, [newInterval]);
+
+    const [trip] = await createAndAuditAnnouncedTrips(tx, [
+      {
+        routeId: route.id,
+        stationId: route.originStationId,
+        driverId,
+        vehicleId: vehicle.id,
+        plateNo: vehicle.plateNo,
+        plannedDeparture: depDate,
+        offeredSeats,
+        officialFareEtb,
+        channel: input.channel,
+        now,
+      },
+    ]);
+
+    if (!trip) {
+      throw new Error('Failed to create announced trip');
+    }
+
+    return trip;
+  });
+
+  return mapAnnouncedTripResponse({
+    trip: created,
+    originStation,
+    destinationStation,
+    vehicle,
+    offeredSeats,
+    officialFareEtb,
+  });
+}
+
+export async function announceDriverRoundTrip(driverId: string, input: AnnounceRoundTripInput) {
+  const now = new Date();
+  const {
+    depDate: goingDepDate,
+    driver,
+    vehicle,
+    offeredSeats,
+    route: goingRoute,
+    originStation: goingOriginStation,
+    destinationStation: goingDestinationStation,
+    officialFareEtb: goingFareEtb,
+  } = await validateAnnounceTripBase(driverId, input, now);
+
+  const returnRoute = await db.orm.public.Route.where({
+    originStationId: goingRoute.destinationStationId,
+    destinationStationId: goingRoute.originStationId,
+    isActive: true,
+  })
+    .include('originStation')
+    .include('destinationStation')
+    .first();
+
+  if (!returnRoute || !returnRoute.originStation || !returnRoute.destinationStation) {
+    throw Errors.notFound(
+      'RETURN_ROUTE_NOT_FOUND',
+      'Active return route not found for this corridor',
+    );
+  }
+
+  const returnDepDate = new Date(input.returnDeparture);
+  if (Number.isNaN(returnDepDate.getTime())) {
+    throw Errors.badRequest(
+      'INVALID_DEPARTURE_TIME',
+      'Return departure time is invalid',
+    );
+  }
+
+  const goingDurationMs = calculateTripDurationMs(
+    goingRoute.distanceKm,
+    env.TRIP_AVERAGE_SPEED_KMH,
+    env.TRIP_DEFAULT_DURATION_MINUTES,
+  );
+  const earliestReturnDate = new Date(goingDepDate.getTime() + goingDurationMs);
+
+  if (returnDepDate.getTime() < earliestReturnDate.getTime()) {
+    const earliestReturn = earliestReturnDate.toISOString();
+    const earliestReturnEat = formatEthiopianDateTime(earliestReturnDate);
+    throw Errors.badRequest(
+      'RETURN_TOO_EARLY',
+      `Return departure cannot be earlier than estimated arrival (${earliestReturnEat})`,
+      {
+        earliestReturn,
+        earliestReturnEat,
+      },
+    );
+  }
+
+  assertDriverLicenseValidAt(driver.licenseExpiry, returnDepDate, now);
+  assertVehiclePermitValidAt(vehicle.permitExpiry, returnDepDate, now);
+
+  const returnOriginStation = returnRoute.originStation;
+  const returnDestinationStation = returnRoute.destinationStation;
+  const returnFareEtb = decimalToNumber(returnRoute.officialFare);
+
+  const goingInterval: TripTimeInterval = {
+    startMs: goingDepDate.getTime(),
+    endMs: goingDepDate.getTime() + goingDurationMs,
+  };
+  const returnDurationMs = calculateTripDurationMs(
+    returnRoute.distanceKm,
+    env.TRIP_AVERAGE_SPEED_KMH,
+    env.TRIP_DEFAULT_DURATION_MINUTES,
+  );
+  const returnInterval: TripTimeInterval = {
+    startMs: returnDepDate.getTime(),
+    endMs: returnDepDate.getTime() + returnDurationMs,
+  };
+
+  const { goingTrip, returnTrip } = await db.transaction(async (tx) => {
+    // Update the driver row first so concurrent announcements for this driver serialize on the row lock.
+    await tx.orm.public.Driver.where({ id: driverId }).update({ updatedAt: now });
+
+    await assertNoTripOverlap(tx, driverId, vehicle.id, [goingInterval, returnInterval]);
+
+    const [createdGoing, createdReturn] = await createAndAuditAnnouncedTrips(tx, [
+      {
+        routeId: goingRoute.id,
+        stationId: goingRoute.originStationId,
+        driverId,
+        vehicleId: vehicle.id,
+        plateNo: vehicle.plateNo,
+        plannedDeparture: goingDepDate,
+        offeredSeats,
+        officialFareEtb: goingFareEtb,
+        channel: input.channel,
+        now,
+        leg: 'going',
+      },
+      {
+        routeId: returnRoute.id,
+        stationId: returnRoute.originStationId,
+        driverId,
+        vehicleId: vehicle.id,
+        plateNo: vehicle.plateNo,
+        plannedDeparture: returnDepDate,
+        offeredSeats,
+        officialFareEtb: returnFareEtb,
+        channel: input.channel,
+        now,
+        leg: 'return',
+      },
+    ]);
+
+    if (!createdGoing || !createdReturn) {
+      throw new Error('Failed to create announced round trips');
+    }
+
+    return {
+      goingTrip: createdGoing,
+      returnTrip: createdReturn,
+    };
+  });
+
+  return {
+    trip: mapAnnouncedTripResponse({
+      trip: goingTrip,
+      originStation: goingOriginStation,
+      destinationStation: goingDestinationStation,
+      vehicle,
+      offeredSeats,
+      officialFareEtb: goingFareEtb,
+    }),
+    returnTrip: mapAnnouncedTripResponse({
+      trip: returnTrip,
+      originStation: returnOriginStation,
+      destinationStation: returnDestinationStation,
+      vehicle,
+      offeredSeats,
+      officialFareEtb: returnFareEtb,
+    }),
   };
 }
 
