@@ -1,4 +1,5 @@
 import { db } from '../../config/db.js';
+import { env } from '../../config/env.js';
 import type { Models } from '../../generated/prisma/contract.d.js';
 import {
   getEthiopianDate,
@@ -7,6 +8,7 @@ import {
   getEthiopianWindowSlot,
 } from '../../utils/ethiopianTime.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
+import { calculateTripDurationMs } from '../../utils/tripDuration.js';
 import { toSafeDriver } from '../auth/auth.service.js';
 import { getDriverVehicles } from '../vehicles/vehicles.service.js';
 import type { DemandQueryInput } from './drivers.schema.js';
@@ -49,6 +51,7 @@ export interface CorridorDemandView {
   label: string;
   officialFareEtb: number;
   distanceKm: number | null;
+  estimatedDurationMinutes: number;
   outbound: DirectionDemandSummary;
   returnDirection: DirectionDemandSummary;
   totalWaiting: number;
@@ -339,6 +342,13 @@ export async function getDriverDemand(query: DemandQueryInput) {
 
     const outboundFare = decimalToNumber(outboundRoute.officialFare);
     const reverseFare = reverseRoute ? decimalToNumber(reverseRoute.officialFare) : outboundFare;
+    const estimatedDurationMinutes = Math.ceil(
+      calculateTripDurationMs(
+        outboundRoute.distanceKm,
+        env.TRIP_AVERAGE_SPEED_KMH,
+        env.TRIP_DEFAULT_DURATION_MINUTES,
+      ) / 60_000,
+    );
 
     const outbound = buildDirectionSummary(
       outboundRoute.id,
@@ -363,6 +373,7 @@ export async function getDriverDemand(query: DemandQueryInput) {
       label: `${originStation.city} ↔ ${destStation.city}`,
       officialFareEtb: outboundFare,
       distanceKm: outboundRoute.distanceKm,
+      estimatedDurationMinutes,
       outbound,
       returnDirection,
       totalWaiting: outbound.totalWaiting + returnDirection.totalWaiting,

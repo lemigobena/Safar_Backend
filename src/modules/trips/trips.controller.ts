@@ -1,11 +1,13 @@
 import type { RequestHandler } from 'express';
 import { Errors, sendSuccess } from '../../utils/response.js';
 import type {
+  AnnounceRoundTripInput,
   AnnounceTripInput,
   DriverTripsQueryInput,
   ReportDelayCancelInput,
 } from './trips.schema.js';
 import {
+  announceDriverRoundTrip,
   announceDriverTrip,
   getDriverTripManifest,
   listDriverTrips,
@@ -28,6 +30,15 @@ export const announceTripHandler: RequestHandler = async (req, res) => {
   const input = (req.validated?.body ?? req.body) as AnnounceTripInput;
   const trip = await announceDriverTrip(req.user.id, input);
   sendSuccess(res, { trip }, 201);
+};
+
+export const announceRoundTripHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const input = (req.validated?.body ?? req.body) as AnnounceRoundTripInput;
+  const result = await announceDriverRoundTrip(req.user.id, input);
+  sendSuccess(res, result, 201);
 };
 
 function getParamId(req: Parameters<RequestHandler>[0]): string {

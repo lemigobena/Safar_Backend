@@ -38,17 +38,27 @@ export const driverTripsQuerySchema = z.object({
     .optional(),
 });
 
-export const announceTripSchema = z
+const announceTripBaseShape = {
+  routeId: z.string().uuid('routeId must be a valid UUID'),
+  vehicleId: z.string().uuid('vehicleId must be a valid UUID'),
+  stationId: z.string().uuid('stationId must be a valid UUID').optional(),
+  plannedDeparture: z.string().datetime({
+    offset: true,
+    message: 'plannedDeparture must be a valid ISO-8601 datetime with timezone',
+  }),
+  offeredSeats: z.coerce.number().int().positive('offeredSeats must be >= 1').optional(),
+  channel: z.enum(['Mobile', 'USSD']).optional().default('Mobile'),
+};
+
+export const announceTripSchema = z.object(announceTripBaseShape).strict();
+
+export const announceRoundTripSchema = z
   .object({
-    routeId: z.string().uuid('routeId must be a valid UUID'),
-    vehicleId: z.string().uuid('vehicleId must be a valid UUID'),
-    stationId: z.string().uuid('stationId must be a valid UUID').optional(),
-    plannedDeparture: z.string().datetime({
+    ...announceTripBaseShape,
+    returnDeparture: z.string().datetime({
       offset: true,
-      message: 'plannedDeparture must be a valid ISO-8601 datetime with timezone',
+      message: 'returnDeparture must be a valid ISO-8601 datetime with timezone',
     }),
-    offeredSeats: z.coerce.number().int().positive('offeredSeats must be >= 1').optional(),
-    channel: z.enum(['Mobile', 'USSD']).optional().default('Mobile'),
   })
   .strict();
 
@@ -72,4 +82,5 @@ export const reportDelayCancelSchema = z
 
 export type DriverTripsQueryInput = z.infer<typeof driverTripsQuerySchema>;
 export type AnnounceTripInput = z.infer<typeof announceTripSchema>;
+export type AnnounceRoundTripInput = z.infer<typeof announceRoundTripSchema>;
 export type ReportDelayCancelInput = z.infer<typeof reportDelayCancelSchema>;
