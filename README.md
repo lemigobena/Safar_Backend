@@ -20,3 +20,15 @@ Add both values to your local `.env` (see `.env.example`) or export them in the 
 ### Optional Environment Variables
 
 - `USSD_GATEWAY_SECRET` — shared secret expected in the `X-USSD-Gateway-Secret` header on the USSD gateway endpoints (`POST /api/ussd`, `POST /api/ussd/session`, `POST /api/ussd/842`). Leave unset or empty to keep those endpoints disabled (`503 USSD_GATEWAY_DISABLED`); when set, it must be at least 32 characters (missing or wrong headers return `401 USSD_GATEWAY_UNAUTHORIZED`). Generate a value with `openssl rand -hex 32`. Signed-in drivers can also use `POST /api/ussd/simulator` with a Bearer token (no `phoneNumber` in the body). Test runs generate a random `USSD_GATEWAY_SECRET` via `tests/setup-env.mjs` when unset.
+
+## Automatic checks
+
+GitHub Actions runs checks on every push, pull request, and manual dispatch. It installs dependencies, type-checks TypeScript, initializes and verifies the PostgreSQL schema, runs all tests, and ensures tracked files are unchanged.
+
+Run the same checks locally with `DATABASE_URL` set to an **empty database made only for tests**. The tests add and delete data, so never use your development database:
+
+```sh
+npm ci && npx tsc --noEmit
+npx prisma db init --no-advance-ref && npx prisma db verify
+npm test && git diff --exit-code
+```
