@@ -1,5 +1,6 @@
 import type { RequestHandler } from 'express';
 import { Errors, sendSuccess } from '../../utils/response.js';
+import { logAudit } from '../audit/audit.service.js';
 import type { DeveloperLoginInput, LoginInput } from './auth.schema.js';
 import {
   getAuthenticatedDeveloperProfile,
@@ -50,4 +51,21 @@ export const meHandler: RequestHandler = async (req, res) => {
     },
     200,
   );
+};
+
+export const logoutHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+
+  await logAudit({
+    entityType: req.user.role === 'DEVELOPER' ? 'Developer' : req.user.role,
+    entityId: req.user.id,
+    action: `${req.user.role}_LOGGED_OUT`,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    channel: 'Web',
+  });
+
+  sendSuccess(res, { loggedOut: true }, 200);
 };
