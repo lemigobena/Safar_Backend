@@ -255,7 +255,7 @@ async function seedDriverDemo() {
   if (!vehicle) {
     vehicle = await db.orm.public.Vehicle.create({
       plateNo: 'ET-3-B4821',
-      seatCapacity: 44,
+      seatCapacity: 15,
       permitExpiry: nextYear,
       driverId: driver.id,
       updatedAt: now,
