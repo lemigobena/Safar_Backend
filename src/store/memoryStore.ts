@@ -16,8 +16,28 @@ export type ReservationStatus = 'Locked' | 'Confirmed' | 'Cancelled' | 'Expired'
 export type PaymentMethod = 'MobileMoney' | 'OperatorCash';
 export type PaymentStatus = 'Paid' | 'Pending' | 'RefundPending' | 'Refunded';
 export type ApprovalDecision = 'Approved' | 'Rejected';
+export type CapabilityStatus = 'passed' | 'pending' | 'suspended';
+export type FlagResolution = 'open' | 'resolved' | 'escalated';
+export type CorrectionReasonCode =
+  | 'sync_delay'
+  | 'emergency'
+  | 'operator_missed'
+  | 'unauthorized'
+  | 'other';
 
 export interface StationOperatorEntity {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  passwordHash: string;
+  assignedStationId: string;
+  stationName: string;
+  isActive: boolean;
+  suspendedReason?: string;
+}
+
+export interface StationManagerEntity {
   id: string;
   name: string;
   phone: string;
@@ -40,6 +60,19 @@ export interface DriverEntity {
   status: 'Active' | 'License Expired' | 'Suspended';
   registeredByOperatorId: string;
   createdAt: string;
+}
+
+export interface VehicleEntity {
+  id: string;
+  stationId: string;
+  plateNo: string;
+  model: string;
+  capacity: number;
+  driverId: string;
+  driverName: string;
+  capabilityStatus: CapabilityStatus;
+  lastInspection: string;
+  notes?: string;
 }
 
 export interface TripEntity {
@@ -65,6 +98,8 @@ export interface TripEntity {
   fareEtb: number;
   status: TripStatus;
   isFlagged: boolean;
+  flagResolution?: FlagResolution;
+  correctionId?: string;
   approvalCode?: string;
   holdCode?: string;
   rejectionReason?: string;
@@ -110,6 +145,29 @@ export interface ApprovalEntity {
   decidedAt: string;
 }
 
+export interface FlagCorrectionEntity {
+  id: string;
+  tripId: string;
+  stationId: string;
+  outcome: 'resolved' | 'escalated';
+  reasonCode: CorrectionReasonCode;
+  note: string;
+  reviewedBy: string;
+  reviewedByName: string;
+  reviewedAt: string;
+}
+
+export interface DailyStationReportEntity {
+  stationId: string;
+  date: string;
+  departures: number;
+  seatsSold: number;
+  capacity: number;
+  revenueEtb: number;
+  flagged: number;
+  onTimeRatePct: number;
+}
+
 export interface SettlementEntity {
   id: string;
   voucherNo: string;
@@ -129,6 +187,7 @@ export interface AuditLogEntity {
   entityType: string;
   entityId: string;
   action: string;
+  stationId?: string;
   oldValue: unknown;
   newValue: unknown;
   actorId: string;
@@ -139,11 +198,15 @@ export interface AuditLogEntity {
 
 export interface SafarMemoryStore {
   operators: StationOperatorEntity[];
+  stationManagers: StationManagerEntity[];
   drivers: DriverEntity[];
+  vehicles: VehicleEntity[];
   trips: TripEntity[];
   reservations: ReservationEntity[];
   payments: PaymentEntity[];
   approvals: ApprovalEntity[];
+  flagCorrections: FlagCorrectionEntity[];
+  dailyReports: DailyStationReportEntity[];
   settlements: SettlementEntity[];
   auditLogs: AuditLogEntity[];
   approvalSeq: number;
@@ -152,6 +215,7 @@ export interface SafarMemoryStore {
 }
 
 const DEFAULT_OP_PASSWORD_HASH = bcrypt.hashSync('safar-dispatch-2026', 8);
+const DEFAULT_SM_PASSWORD_HASH = bcrypt.hashSync('safar-manager-2026', 8);
 
 export function createSeedStore(): SafarMemoryStore {
   return {
@@ -163,7 +227,59 @@ export function createSeedStore(): SafarMemoryStore {
         email: 'abebe.op@safar.gov.et',
         passwordHash: DEFAULT_OP_PASSWORD_HASH,
         assignedStationId: 'stn-mercato-01',
-        stationName: 'Mercato Station',
+        stationName: 'Addis Ababa — Mercato Terminal',
+        isActive: true,
+      },
+      {
+        id: 'op-mercato-02',
+        name: 'Tigist Alemayehu',
+        phone: '+251922334455',
+        email: 'tigist.op@safar.gov.et',
+        passwordHash: DEFAULT_OP_PASSWORD_HASH,
+        assignedStationId: 'stn-mercato-01',
+        stationName: 'Addis Ababa — Mercato Terminal',
+        isActive: true,
+      },
+      {
+        id: 'op-mercato-03',
+        name: 'Dawit Teshome',
+        phone: '+251933445566',
+        email: 'dawit.op@safar.gov.et',
+        passwordHash: DEFAULT_OP_PASSWORD_HASH,
+        assignedStationId: 'stn-mercato-01',
+        stationName: 'Addis Ababa — Mercato Terminal',
+        isActive: false,
+        suspendedReason: 'Shift handover pending review',
+      },
+      {
+        id: 'op-adama-01',
+        name: 'Bontu Kebede',
+        phone: '+251944112233',
+        email: 'bontu.op@safar.gov.et',
+        passwordHash: DEFAULT_OP_PASSWORD_HASH,
+        assignedStationId: 'stn-adama-01',
+        stationName: 'Adama Main Terminal',
+        isActive: true,
+      },
+    ],
+    stationManagers: [
+      {
+        id: 'sm-mercato-01',
+        name: 'Mekdes Hailu',
+        phone: '+251911500100',
+        email: 'mekdes.sm@safar.gov.et',
+        passwordHash: DEFAULT_SM_PASSWORD_HASH,
+        assignedStationId: 'stn-mercato-01',
+        stationName: 'Addis Ababa — Mercato Terminal',
+      },
+      {
+        id: 'sm-adama-01',
+        name: 'Girma Tadesse',
+        phone: '+251911500200',
+        email: 'girma.sm@safar.gov.et',
+        passwordHash: DEFAULT_SM_PASSWORD_HASH,
+        assignedStationId: 'stn-adama-01',
+        stationName: 'Adama Main Terminal',
       },
     ],
     drivers: [
@@ -222,6 +338,54 @@ export function createSeedStore(): SafarMemoryStore {
         status: 'Suspended',
         registeredByOperatorId: 'op-mercato-01',
         createdAt: '2026-12-04T11:00:00.000Z',
+      },
+    ],
+    vehicles: [
+      {
+        id: 'veh-1',
+        stationId: 'stn-mercato-01',
+        plateNo: 'AA-3-48210',
+        model: 'Yutong Intercity Coach',
+        capacity: 45,
+        driverId: 'drv-1',
+        driverName: 'Dawit Kebede',
+        capabilityStatus: 'passed',
+        lastInspection: '2026-12-18',
+      },
+      {
+        id: 'veh-2',
+        stationId: 'stn-mercato-01',
+        plateNo: 'AA-3-71904',
+        model: 'Isuzu NPR Bus',
+        capacity: 45,
+        driverId: 'drv-2',
+        driverName: 'Solomon Bekele',
+        capabilityStatus: 'pending',
+        lastInspection: '2026-11-30',
+        notes: 'Scheduled for annual brake check',
+      },
+      {
+        id: 'veh-3',
+        stationId: 'stn-mercato-01',
+        plateNo: 'OR-3-77218',
+        model: 'Higer Touring Coach',
+        capacity: 45,
+        driverId: 'drv-3',
+        driverName: 'Yohannes Girma',
+        capabilityStatus: 'suspended',
+        lastInspection: '2026-12-10',
+        notes: 'Rear tire wear — replacement required',
+      },
+      {
+        id: 'veh-adama-1',
+        stationId: 'stn-adama-01',
+        plateNo: 'OR-3-99001',
+        model: 'Toyota Hiace (Minibus)',
+        capacity: 15,
+        driverId: 'drv-4',
+        driverName: 'Bekele Tulu',
+        capabilityStatus: 'passed',
+        lastInspection: '2026-12-20',
       },
     ],
     trips: [
@@ -330,6 +494,7 @@ export function createSeedStore(): SafarMemoryStore {
         fareEtb: 650,
         status: 'Rejected',
         isFlagged: true,
+        flagResolution: 'open',
         holdCode: 'HOLD-0417',
         rejectionReason: 'Driver license expired on Dec 01, 2026 — Departure blocked',
         settlementStatus: 'Pending',
@@ -363,10 +528,56 @@ export function createSeedStore(): SafarMemoryStore {
         settledAt: '13:18 EAT',
         settledBy: 'Abebe T.',
       },
+      {
+        id: 'TRP-2026-901',
+        routeId: 'rte-ada-shs',
+        route: 'Adama–Shashemene',
+        origin: 'Adama',
+        destination: 'Shashemene',
+        bay: 'Bay 01',
+        stationId: 'stn-adama-01',
+        driverId: 'drv-4',
+        driverName: 'Bekele Tulu',
+        driverNid: 'FAN-1029384',
+        plateNo: 'OR-3-99001',
+        licenseNo: 'ET-DL-119842',
+        licenseExpiry: 'Feb 2027',
+        licenseValid: true,
+        plannedDeparture: '09:15',
+        capacity: 15,
+        bookedSeats: 12,
+        appBookings: 8,
+        walkInBookings: 4,
+        fareEtb: 320,
+        status: 'Departed',
+        isFlagged: true,
+        flagResolution: 'open',
+        rejectionReason: 'Departed without operator APR slip',
+        settlementStatus: 'Pending',
+      },
     ],
     reservations: [],
     payments: [],
     approvals: [],
+    flagCorrections: [],
+    dailyReports: [
+      { stationId: 'stn-mercato-01', date: '2026-12-26', departures: 24, seatsSold: 412, capacity: 460, revenueEtb: 184500, flagged: 1, onTimeRatePct: 91 },
+      { stationId: 'stn-mercato-01', date: '2026-12-25', departures: 22, seatsSold: 380, capacity: 430, revenueEtb: 169200, flagged: 0, onTimeRatePct: 94 },
+      { stationId: 'stn-mercato-01', date: '2026-12-24', departures: 26, seatsSold: 455, capacity: 495, revenueEtb: 204800, flagged: 1, onTimeRatePct: 88 },
+      { stationId: 'stn-mercato-01', date: '2026-12-23', departures: 23, seatsSold: 392, capacity: 445, revenueEtb: 175600, flagged: 0, onTimeRatePct: 92 },
+      { stationId: 'stn-mercato-01', date: '2026-12-22', departures: 21, seatsSold: 356, capacity: 410, revenueEtb: 158900, flagged: 0, onTimeRatePct: 95 },
+      { stationId: 'stn-mercato-01', date: '2026-12-21', departures: 25, seatsSold: 428, capacity: 475, revenueEtb: 191300, flagged: 2, onTimeRatePct: 86 },
+      { stationId: 'stn-mercato-01', date: '2026-12-20', departures: 24, seatsSold: 405, capacity: 455, revenueEtb: 181100, flagged: 0, onTimeRatePct: 93 },
+      { stationId: 'stn-mercato-01', date: '2026-12-19', departures: 20, seatsSold: 334, capacity: 395, revenueEtb: 149400, flagged: 1, onTimeRatePct: 90 },
+      { stationId: 'stn-mercato-01', date: '2026-12-18', departures: 22, seatsSold: 368, capacity: 425, revenueEtb: 164700, flagged: 0, onTimeRatePct: 92 },
+      { stationId: 'stn-mercato-01', date: '2026-12-17', departures: 23, seatsSold: 389, capacity: 440, revenueEtb: 173200, flagged: 0, onTimeRatePct: 91 },
+      { stationId: 'stn-mercato-01', date: '2026-12-16', departures: 19, seatsSold: 318, capacity: 375, revenueEtb: 142500, flagged: 1, onTimeRatePct: 89 },
+      { stationId: 'stn-mercato-01', date: '2026-12-15', departures: 21, seatsSold: 349, capacity: 405, revenueEtb: 155800, flagged: 0, onTimeRatePct: 94 },
+      { stationId: 'stn-mercato-01', date: '2026-12-14', departures: 25, seatsSold: 432, capacity: 480, revenueEtb: 193600, flagged: 0, onTimeRatePct: 93 },
+      { stationId: 'stn-mercato-01', date: '2026-12-13', departures: 22, seatsSold: 371, capacity: 425, revenueEtb: 166300, flagged: 1, onTimeRatePct: 88 },
+      { stationId: 'stn-adama-01', date: '2026-12-26', departures: 14, seatsSold: 210, capacity: 250, revenueEtb: 92400, flagged: 1, onTimeRatePct: 89 },
+      { stationId: 'stn-adama-01', date: '2026-12-25', departures: 12, seatsSold: 190, capacity: 225, revenueEtb: 84200, flagged: 0, onTimeRatePct: 92 },
+    ],
     settlements: [],
     auditLogs: [],
     approvalSeq: 420,
@@ -378,11 +589,11 @@ export function createSeedStore(): SafarMemoryStore {
 export const store: SafarMemoryStore = createSeedStore();
 
 export function appendAuditLog(entry: Omit<AuditLogEntity, 'id' | 'createdAt'>): AuditLogEntity {
-  const record: AuditLogEntity = {
+  const record: AuditLogEntity = Object.freeze({
     id: randomUUID(),
     ...entry,
     createdAt: new Date().toISOString(),
-  };
+  });
   store.auditLogs.push(record);
   return record;
 }
@@ -390,11 +601,15 @@ export function appendAuditLog(entry: Omit<AuditLogEntity, 'id' | 'createdAt'>):
 export function resetStoreForTests(): void {
   const fresh = createSeedStore();
   store.operators = fresh.operators;
+  store.stationManagers = fresh.stationManagers;
   store.drivers = fresh.drivers;
+  store.vehicles = fresh.vehicles;
   store.trips = fresh.trips;
   store.reservations = fresh.reservations;
   store.payments = fresh.payments;
   store.approvals = fresh.approvals;
+  store.flagCorrections = fresh.flagCorrections;
+  store.dailyReports = fresh.dailyReports;
   store.settlements = fresh.settlements;
   store.auditLogs = fresh.auditLogs;
   store.approvalSeq = fresh.approvalSeq;

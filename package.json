@@ -4,7 +4,9 @@
   "description": "Part of the **Safar** Intercity Transportation Coordination and Departure Management System (Group 15).",
   "main": "index.js",
   "scripts": {
-    "test": "tsx --test tests/station-operator.test.ts",
+    "test": "tsx --test tests/station-operator.test.ts tests/station-manager.test.ts",
+    "test:operator": "tsx --test tests/station-operator.test.ts",
+    "test:manager": "tsx --test tests/station-manager.test.ts",
     "dev": "tsx watch src/server.ts",
     "build": "tsc --noEmit",
     "start": "node dist/server.js",
