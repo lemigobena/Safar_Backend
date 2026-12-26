@@ -112,7 +112,20 @@ async function verifyAccountWithLockout<T extends AuthAccountRecord>(params: {
   }
 
   const now = new Date();
+  // Refused before a session exists, so the reason is the only trace of the attempt.
+  const logBlocked = (reason: 'ACCOUNT_LOCKED' | 'ACCOUNT_DISABLED') =>
+    logAudit({
+      entityType,
+      entityId: account.id,
+      action: `${role}_LOGIN_BLOCKED`,
+      newValue: { reason },
+      actorId: account.id,
+      actorRole: role,
+      channel,
+    });
+
   if (account.lockedUntil && account.lockedUntil.getTime() > now.getTime()) {
+    await logBlocked('ACCOUNT_LOCKED');
     throw Errors.forbidden(
       'ACCOUNT_LOCKED',
       'Account temporarily locked due to too many failed attempts',
@@ -170,6 +183,7 @@ async function verifyAccountWithLockout<T extends AuthAccountRecord>(params: {
   }
 
   if (!account.isActive) {
+    await logBlocked('ACCOUNT_DISABLED');
     throw Errors.forbidden(
       'ACCOUNT_DISABLED',
       `This ${entityType.toLowerCase()} account has been deactivated`,
