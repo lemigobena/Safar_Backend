@@ -273,7 +273,7 @@ describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD
         body: {
           sessionId: `ussd-${fx.tag}-2`,
           phoneNumber: fx.driverPhone,
-          text: '1*4*1',
+          text: '1*4*1*1',
           serviceCode: '*842#',
         },
       },
@@ -291,7 +291,7 @@ describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD
         body: {
           sessionId: `ussd-${fx.tag}-3`,
           phoneNumber: fx.driverPhone,
-          text: '2*1*1',
+          text: '2*1*2*0800*1*1',
           serviceCode: '*842*4#',
         },
       },

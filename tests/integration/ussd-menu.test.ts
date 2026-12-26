@@ -15,7 +15,7 @@ import { app } from '../../src/app.js';
 import { db } from '../../src/config/db.js';
 import { env } from '../../src/config/env.js';
 import { resetLoginRateLimit } from '../../src/middlewares/rateLimit.middleware.js';
-import { formatEthiopianDateTime } from '../../src/utils/ethiopianTime.js';
+import { EAT_OFFSET_MS } from '../../src/utils/ethiopianTime.js';
 import { AppError, Errors } from '../../src/utils/response.js';
 import { resetUssdIdempotencyStore } from '../../src/utils/ussdIdempotency.js';
 
@@ -64,6 +64,21 @@ function nextPhone(): string {
 
 function uid(): string {
   return crypto.randomUUID().slice(0, 8);
+}
+
+/** `DDMM` five days ahead, so typed departures never meet the test trips planned hours from now. */
+function farDayMonth(): string {
+  const day = new Date(Date.now() + EAT_OFFSET_MS + 5 * 24 * 60 * 60_000);
+  return `${String(day.getUTCDate()).padStart(2, '0')}${String(day.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function formatShortEat(instant: Date): string {
+  const shifted = new Date(instant.getTime() + EAT_OFFSET_MS);
+  const dd = String(shifted.getUTCDate()).padStart(2, '0');
+  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const hh = String(shifted.getUTCHours()).padStart(2, '0');
+  const min = String(shifted.getUTCMinutes()).padStart(2, '0');
+  return `${dd}/${mm} ${hh}:${min}`;
 }
 
 async function cleanupFixtures(ids: TestFixtureIds): Promise<void> {
@@ -479,6 +494,7 @@ const FORBIDDEN_ENGLISH_PHRASES = [
   'Ret ',
   'Trip announced',
   'Coach:',
+  'Vehicle:',
   'Fare:',
   'SMS receipt',
   'SMS confirmation',
@@ -489,12 +505,32 @@ const FORBIDDEN_ENGLISH_PHRASES = [
   'No active trips',
   'No active routes',
   'Invalid menu',
+  'Wrong choice',
+  'Which day?',
+  'Type day and month',
+  'Wrong date',
+  'Type the time',
+  'Wrong time',
+  'This time has passed',
+  'Which vehicle?',
+  'Add a return trip?',
+  'Return day?',
+  'Return must be after',
+  'Announce?',
+  'Nothing was changed',
+  'No recorded demand',
+  'How long is the delay?',
+  'Why?',
+  'Why cancel?',
+  'booked.',
   'Select route',
   'Select departure',
   'Select trip',
   'Update trip',
   'Report Delay',
+  'Report delay',
   'Cancel Trip',
+  'Cancel trip',
   'Phone not registered',
   'Passenger booking',
   'Driving license',
@@ -704,13 +740,13 @@ describe('Dependable USSD menu integration', () => {
     );
     assert.equal(parsedP2.hasMore, true);
 
-    // Choose entry 7 from page 2 (2*0*7*1)
+    // Choose entry 7 from page 2 (2*0*7*2*0800*1)
     const entry7 = parsedP2.entries.find((e) => e.number === 7);
     assert.ok(entry7);
     const ann7 = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `ann7-${uid()}`,
       phoneNumber: d1.phone,
-      text: '2*0*7*1',
+      text: '2*0*7*2*0800*1',
     });
     assert.equal(ann7.status, 200);
     assert.equal(ann7.body.data.type, 'END');
@@ -731,11 +767,11 @@ describe('Dependable USSD menu integration', () => {
     const entry12 = parsedP3.entries.find((e) => e.number === 12);
     assert.ok(entry12);
 
-    // Choose entry 12 from page 3 (2*0*0*12*1)
+    // Choose entry 12 from page 3 (2*0*0*12*2*0800*1)
     const ann12 = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `ann12-${uid()}`,
       phoneNumber: d2.phone,
-      text: '2*0*0*12*1',
+      text: '2*0*0*12*2*0800*1',
     });
     assert.equal(ann12.status, 200);
     assert.equal(ann12.body.data.type, 'END');
@@ -743,7 +779,7 @@ describe('Dependable USSD menu integration', () => {
     const entry12RouteLabel = entry12.label.split(' (')[0] ?? '';
     assert.ok(ann12.body.data.response.includes(entry12RouteLabel));
 
-    // Verify 0 on the last page is rejected
+    // Verify 0 on the last page is a wrong choice (repeats once, ends on 3rd)
     const allPages = await readAllMenuPages(baseUrl, ussdHeaders, d2.phone, '2');
     const lastPage = allPages[allPages.length - 1];
     assert.ok(lastPage);
@@ -754,44 +790,78 @@ describe('Dependable USSD menu integration', () => {
       text: ['2', ...lastPage.pageTokens, '0'].join('*'),
     });
     assert.equal(zeroOnLastRes.status, 200);
-    assert.equal(zeroOnLastRes.body.data.type, 'END');
-    assert.ok(zeroOnLastRes.body.data.response.includes('Invalid menu selection'));
+    assert.equal(zeroOnLastRes.body.data.type, 'CON');
+    assert.ok(zeroOnLastRes.body.data.response.includes('Wrong choice. Try again.'));
 
-    // Entries not on the currently shown page are rejected
-    for (const badPageChoice of ['2*7*1', '2*0*2*1', '2*0*0*7*1', '2*0*0*999*1']) {
-      const res = await postUssd(baseUrl, ussdHeaders, {
-        sessionId: `offpage-${uid()}`,
+    const zeroOnLast3Res = await postUssd(baseUrl, ussdHeaders, {
+      sessionId: `last0x3-${uid()}`,
+      phoneNumber: d2.phone,
+      text: ['2', ...lastPage.pageTokens, '0', '0', '0'].join('*'),
+    });
+    assert.equal(zeroOnLast3Res.status, 200);
+    assert.equal(zeroOnLast3Res.body.data.type, 'END');
+    assert.ok(zeroOnLast3Res.body.data.response.includes('Invalid menu selection'));
+
+    // Entries not on the currently shown page are rejected (retry once, end on 3rd wrong)
+    for (const [badOnce, badThree] of [
+      ['2*7', '2*7*7*7'],
+      ['2*0*2', '2*0*2*2*2'],
+      ['2*0*0*7', '2*0*0*7*7*7'],
+      ['2*0*0*999', '2*0*0*999*999*999'],
+    ] as const) {
+      const res1 = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `offpage1-${uid()}`,
         phoneNumber: d2.phone,
-        text: badPageChoice,
+        text: badOnce,
       });
-      assert.equal(res.status, 200);
-      assert.equal(res.body.data.type, 'END');
-      assert.ok(res.body.data.response.includes('Invalid menu selection'));
+      assert.equal(res1.status, 200);
+      assert.equal(res1.body.data.type, 'CON');
+      assert.ok(res1.body.data.response.includes('Wrong choice. Try again.'));
+
+      const res3 = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `offpage3-${uid()}`,
+        phoneNumber: d2.phone,
+        text: badThree,
+      });
+      assert.equal(res3.status, 200);
+      assert.equal(res3.body.data.type, 'END');
+      assert.ok(res3.body.data.response.includes('Invalid menu selection'));
     }
 
-    // Odd numbers / malformed inputs are refused
-    for (const oddText of [
-      '2*1.5*1',
-      '2*1e0*1',
-      '2* 1*1',
-      '2**1',
-      '2*1*',
-      '2*0*',
-      '2*01*1',
-      '2*+1*1',
-      '2*-1*1',
-      ' 2*1*1',
-    ]) {
-      const res = await postUssd(baseUrl, ussdHeaders, {
-        sessionId: `odd-${uid()}`,
+    // Odd numbers / malformed inputs are refused (retry once, end on 3rd wrong)
+    for (const [oddOnce, oddThree] of [
+      ['2*1.5', '2*1.5*1.5*1.5'],
+      ['2*1e0', '2*1e0*1e0*1e0'],
+      ['2* 1', '2* 1* 1* 1'],
+      ['2*', '2***'],
+      ['2*0*', '2*0***'],
+      ['2*01', '2*01*01*01'],
+      ['2*+1', '2*+1*+1*+1'],
+      ['2*-1', '2*-1*-1*-1'],
+      [' 2', ' 2* 2* 2'],
+    ] as const) {
+      const res1 = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `odd1-${uid()}`,
         phoneNumber: d2.phone,
-        text: oddText,
+        text: oddOnce,
       });
-      assert.equal(res.status, 200);
-      assert.equal(res.body.data.type, 'END');
+      assert.equal(res1.status, 200);
+      assert.equal(res1.body.data.type, 'CON');
       assert.ok(
-        res.body.data.response.includes('Invalid menu selection'),
-        `Expected invalid selection for "${oddText}", got: ${res.body.data.response}`,
+        res1.body.data.response.includes('Wrong choice. Try again.'),
+        `Expected retry prompt for "${oddOnce}", got: ${res1.body.data.response}`,
+      );
+
+      const res3 = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `odd3-${uid()}`,
+        phoneNumber: d2.phone,
+        text: oddThree,
+      });
+      assert.equal(res3.status, 200);
+      assert.equal(res3.body.data.type, 'END');
+      assert.ok(
+        res3.body.data.response.includes('Invalid menu selection'),
+        `Expected invalid selection for "${oddThree}", got: ${res3.body.data.response}`,
       );
     }
 
@@ -851,7 +921,7 @@ describe('Dependable USSD menu integration', () => {
       assert.ok(expectedTrip && entry);
       assert.equal(entry.number, i + 1);
       assert.ok(
-        entry.label.includes(formatEthiopianDateTime(expectedTrip.plannedDeparture)),
+        entry.label.includes(formatShortEat(expectedTrip.plannedDeparture)),
       );
     }
 
@@ -871,23 +941,41 @@ describe('Dependable USSD menu integration', () => {
       [6, 7],
     );
 
-    // 0 on last page & off-page entry & odd numbers are refused
-    for (const bad of ['4*0*0', '4*0*1*1', '4*7*1', '4*1.5*1', '4*1e0*1', '4* 1*1', '4**1', '4*1*']) {
-      const res = await postUssd(baseUrl, ussdHeaders, {
-        sessionId: `opt4-bad-${uid()}`,
+    // 0 on last page & off-page entry & odd numbers are refused (retry once, end on 3rd wrong)
+    for (const [badOnce, badThree] of [
+      ['4*0*0', '4*0*0*0*0'],
+      ['4*0*1', '4*0*1*1*1'],
+      ['4*7', '4*7*7*7'],
+      ['4*1.5', '4*1.5*1.5*1.5'],
+      ['4*1e0', '4*1e0*1e0*1e0'],
+      ['4* 1', '4* 1* 1* 1'],
+      ['4*', '4***'],
+      ['4*1*', '4*1***'],
+    ] as const) {
+      const res1 = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `opt4-bad1-${uid()}`,
         phoneNumber: driver.phone,
-        text: bad,
+        text: badOnce,
       });
-      assert.equal(res.status, 200);
-      assert.equal(res.body.data.type, 'END');
-      assert.ok(res.body.data.response.includes('Invalid menu selection'));
+      assert.equal(res1.status, 200);
+      assert.equal(res1.body.data.type, 'CON');
+      assert.ok(res1.body.data.response.includes('Wrong choice. Try again.'));
+
+      const res3 = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `opt4-bad3-${uid()}`,
+        phoneNumber: driver.phone,
+        text: badThree,
+      });
+      assert.equal(res3.status, 200);
+      assert.equal(res3.body.data.type, 'END');
+      assert.ok(res3.body.data.response.includes('Invalid menu selection'));
     }
 
     // Selecting entry 7 on page 2 delays the latest (+24h) trip only
     const delay7 = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `opt4-7-${uid()}`,
       phoneNumber: driver.phone,
-      text: '4*0*7*1',
+      text: '4*0*7*1*2*1',
     });
     assert.equal(delay7.status, 200);
     assert.equal(delay7.body.data.type, 'END');
@@ -941,12 +1029,12 @@ describe('Dependable USSD menu integration', () => {
       postUssd(baseUrl, ussdHeaders, {
         sessionId: concSessionId,
         phoneNumber: driver.phone,
-        text: '4*1*1',
+        text: '4*1*1*2*1',
       }),
       postUssd(baseUrl, ussdHeaders, {
         sessionId: concSessionId,
         phoneNumber: driver.phone,
-        text: '4*1*1',
+        text: '4*1*1*2*1',
       }),
     ]);
     assert.equal(conc1.status, 200);
@@ -970,7 +1058,7 @@ describe('Dependable USSD menu integration', () => {
     const repeatDelay = await postUssd(baseUrl, ussdHeaders, {
       sessionId: concSessionId,
       phoneNumber: localPhone,
-      text: '4*1*1',
+      text: '4*1*1*2*1',
     });
     assert.equal(repeatDelay.status, 200);
     assert.equal(repeatDelay.body.data.response, conc1.body.data.response);
@@ -989,7 +1077,7 @@ describe('Dependable USSD menu integration', () => {
     const newSessionDelay = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `ussd-new-${uid()}`,
       phoneNumber: driver.phone,
-      text: '4*1*1',
+      text: '4*1*1*2*1',
     });
     assert.equal(newSessionDelay.status, 200);
     assert.ok(newSessionDelay.body.data.response.includes('+60m total'));
@@ -1013,7 +1101,7 @@ describe('Dependable USSD menu integration', () => {
       '2',
       (e) => e.label.includes(`Bishoftu-${envCtx.tag} -> Modjo-${envCtx.tag}`),
     );
-    const annText = ['2', ...pageTokens, String(entry.number), '1'].join('*');
+    const annText = ['2', ...pageTokens, String(entry.number), '3', farDayMonth(), '0800', '1'].join('*');
     const annSession = `ussd-ann-${uid()}`;
 
     const ann1 = await postUssd(baseUrl, ussdHeaders, {
@@ -1079,7 +1167,7 @@ describe('Dependable USSD menu integration', () => {
     const failedAttempt = await postUssd(baseUrl, ussdHeaders, {
       sessionId: retrySession,
       phoneNumber: driver.phone,
-      text: '4*1*1',
+      text: '4*1*1*2*1',
     });
     assert.equal(failedAttempt.status, 200);
     assert.equal(failedAttempt.body.data.type, 'END');
@@ -1094,7 +1182,7 @@ describe('Dependable USSD menu integration', () => {
     const retried = await postUssd(baseUrl, ussdHeaders, {
       sessionId: retrySession,
       phoneNumber: driver.phone,
-      text: '4*1*1',
+      text: '4*1*1*2*1',
     });
     assert.equal(retried.status, 200);
     assert.equal(retried.body.data.type, 'END');
@@ -1117,7 +1205,7 @@ describe('Dependable USSD menu integration', () => {
       '2',
       (e) => e.label.includes(`Gondar-${envCtx.tag} -> BahirDar-${envCtx.tag}`),
     );
-    const annText = ['2', ...pageTokens, String(entry.number), '1'].join('*');
+    const annText = ['2', ...pageTokens, String(entry.number), '3', farDayMonth(), '0800', '1'].join('*');
     const smsFailSession = `ussd-smsfail-${uid()}`;
 
     const smsFailRes = await postUssd(baseUrl, ussdHeaders, {
@@ -1191,12 +1279,22 @@ describe('Dependable USSD menu integration', () => {
       });
       assertNoFixedEnglishSentence(paxHintRes.body.data.response, lang);
 
-      const invalidRes = await postUssd(baseUrl, ussdHeaders, {
-        sessionId: `l-inv-${uid()}`,
+      const wrongMainRes = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-wrong-${uid()}`,
         phoneNumber: driver.phone,
         text: `${langChoice}*9`,
         serviceCode: '*842#',
       });
+      assert.equal(wrongMainRes.body.data.type, 'CON');
+      assertNoFixedEnglishSentence(wrongMainRes.body.data.response, lang);
+
+      const invalidRes = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-inv-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${langChoice}*9*9*9`,
+        serviceCode: '*842#',
+      });
+      assert.equal(invalidRes.body.data.type, 'END');
       assertNoFixedEnglishSentence(invalidRes.body.data.response, lang);
 
       const unregRes = await postUssd(baseUrl, ussdHeaders, {
@@ -1215,14 +1313,46 @@ describe('Dependable USSD menu integration', () => {
       });
       assertNoFixedEnglishSentence(drvMenuRes.body.data.response, lang);
 
-      // 2. Option 1: Demand
-      const demandRes = await postUssd(baseUrl, ussdHeaders, {
-        sessionId: `l-dem-${uid()}`,
+      // 2. Option 1: Demand (day prompt, other date prompt, wrong date, paged demand with noDemand)
+      const demandDayPrompt = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-demd-${uid()}`,
         phoneNumber: driver.phone,
         text: `${langChoice}*4*1`,
         serviceCode: '*842#',
       });
-      assertNoFixedEnglishSentence(demandRes.body.data.response, lang);
+      assertNoFixedEnglishSentence(demandDayPrompt.body.data.response, lang);
+
+      const demandDatePrompt = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-demdt-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${langChoice}*4*1*3`,
+        serviceCode: '*842#',
+      });
+      assertNoFixedEnglishSentence(demandDatePrompt.body.data.response, lang);
+
+      const demandWrongDate = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-demwd-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${langChoice}*4*1*3*3002`,
+        serviceCode: '*842#',
+      });
+      assertNoFixedEnglishSentence(demandWrongDate.body.data.response, lang);
+
+      const demandRes1 = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-dem1-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${langChoice}*4*1*1`,
+        serviceCode: '*842#',
+      });
+      assertNoFixedEnglishSentence(demandRes1.body.data.response, lang);
+
+      const demandRes2 = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-dem2-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${langChoice}*4*1*1*0`,
+        serviceCode: '*842#',
+      });
+      assertNoFixedEnglishSentence(demandRes2.body.data.response, lang);
 
       // 3. Option 3: No active trips
       const noTripsRes = await postUssd(baseUrl, ussdHeaders, {
@@ -1233,7 +1363,7 @@ describe('Dependable USSD menu integration', () => {
       });
       assertNoFixedEnglishSentence(noTripsRes.body.data.response, lang);
 
-      // 4. Option 2: Route list (with More), departure slot, announce success, and announce with failed SMS
+      // 4. Option 2: Route list (with More), day/time/confirm prompts, announce success, and failed SMS
       const routeListRes = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `l-rlist-${uid()}`,
         phoneNumber: driver.phone,
@@ -1252,34 +1382,75 @@ describe('Dependable USSD menu integration', () => {
       );
       const routePrefix = [`${langChoice}`, '4', '2', ...pageTokens, String(entry.number)].join('*');
 
-      const slotMenuRes = await postUssd(baseUrl, ussdHeaders, {
-        sessionId: `l-slot-${uid()}`,
+      const dayMenuRes = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-day-${uid()}`,
         phoneNumber: driver.phone,
         text: routePrefix,
         serviceCode: '*842#',
       });
-      assertNoFixedEnglishSentence(slotMenuRes.body.data.response, lang);
+      assertNoFixedEnglishSentence(dayMenuRes.body.data.response, lang);
+
+      const timeMenuRes = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-time-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${routePrefix}*2`,
+        serviceCode: '*842#',
+      });
+      assertNoFixedEnglishSentence(timeMenuRes.body.data.response, lang);
+
+      const wrongTimeRes = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-wtime-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${routePrefix}*3*${farDayMonth()}*abc`,
+        serviceCode: '*842#',
+      });
+      assertNoFixedEnglishSentence(wrongTimeRes.body.data.response, lang);
+
+      const passedTimeRes = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-ptime-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${routePrefix}*1*0000`,
+        serviceCode: '*842#',
+      });
+      assertNoFixedEnglishSentence(passedTimeRes.body.data.response, lang);
+
+      const confirmMenuRes = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-conf-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${routePrefix}*3*${farDayMonth()}*0800`,
+        serviceCode: '*842#',
+      });
+      assertNoFixedEnglishSentence(confirmMenuRes.body.data.response, lang);
+
+      const stopRes = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-stop-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${routePrefix}*3*${farDayMonth()}*0800*2`,
+        serviceCode: '*842#',
+      });
+      assert.equal(stopRes.body.data.type, 'END');
+      assertNoFixedEnglishSentence(stopRes.body.data.response, lang);
 
       const annOkRes = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `l-annok-${uid()}`,
         phoneNumber: driver.phone,
-        text: `${routePrefix}*1`,
+        text: `${routePrefix}*3*${farDayMonth()}*0800*1`,
         serviceCode: '*842#',
       });
       assertNoFixedEnglishSentence(annOkRes.body.data.response, lang);
 
-      // TRIP_OVERLAP in AM/AO (overlapping slot 1 with another slot 1 announcement)
+      // TRIP_OVERLAP in AM/AO (overlapping tomorrow 08:00 with another tomorrow 08:00)
       const overlapRes = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `l-ovl-${uid()}`,
         phoneNumber: driver.phone,
-        text: `${routePrefix}*1`,
+        text: `${routePrefix}*3*${farDayMonth()}*0800*1`,
         serviceCode: '*842#',
       });
       assert.equal(overlapRes.body.data.type, 'END');
       assertNoFixedEnglishSentence(overlapRes.body.data.response, lang);
       assert.ok(overlapRes.body.data.response.includes(`A-City-${tag} -> B-City-${tag}`));
 
-      // Announce in slot 3 with SMS failure
+      // Announce tomorrow 14:00 (non-overlapping) with SMS failure
       setSmsSenderOverride(async () => {
         throw new Error('SMS failed');
       });
@@ -1287,7 +1458,7 @@ describe('Dependable USSD menu integration', () => {
       const annSmsFailRes = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `l-smsf-${uid()}`,
         phoneNumber: driver.phone,
-        text: `${routePrefix}*3`,
+        text: `${routePrefix}*2*1400*1`,
         serviceCode: '*842#',
       });
       assertNoFixedEnglishSentence(annSmsFailRes.body.data.response, lang);
@@ -1320,7 +1491,7 @@ describe('Dependable USSD menu integration', () => {
       });
       assertNoFixedEnglishSentence(myTripsRes.body.data.response, lang);
 
-      // 6. Option 4: choose trip, choose delay/cancel, delay reply, cancel reply
+      // 6. Option 4: choose trip, delay/cancel prompts, delay reply, cancel confirmation & reply
       const opt4MenuRes = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `l-o4m-${uid()}`,
         phoneNumber: driver.phone,
@@ -1337,18 +1508,50 @@ describe('Dependable USSD menu integration', () => {
       });
       assertNoFixedEnglishSentence(opt4ActionMenu.body.data.response, lang);
 
-      const delayRes = await postUssd(baseUrl, ussdHeaders, {
-        sessionId: `l-del-${uid()}`,
+      const delayLenMenu = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-dlen-${uid()}`,
         phoneNumber: driver.phone,
         text: `${langChoice}*4*4*1*1`,
         serviceCode: '*842#',
       });
+      assertNoFixedEnglishSentence(delayLenMenu.body.data.response, lang);
+
+      const delayReasonMenu = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-drea-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${langChoice}*4*4*1*1*2`,
+        serviceCode: '*842#',
+      });
+      assertNoFixedEnglishSentence(delayReasonMenu.body.data.response, lang);
+
+      const delayRes = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-del-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${langChoice}*4*4*1*1*2*1`,
+        serviceCode: '*842#',
+      });
       assertNoFixedEnglishSentence(delayRes.body.data.response, lang);
+
+      const cancelReasonMenu = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-crea-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${langChoice}*4*4*1*2`,
+        serviceCode: '*842#',
+      });
+      assertNoFixedEnglishSentence(cancelReasonMenu.body.data.response, lang);
+
+      const cancelConfirmMenu = await postUssd(baseUrl, ussdHeaders, {
+        sessionId: `l-cconf-${uid()}`,
+        phoneNumber: driver.phone,
+        text: `${langChoice}*4*4*1*2*3`,
+        serviceCode: '*842#',
+      });
+      assertNoFixedEnglishSentence(cancelConfirmMenu.body.data.response, lang);
 
       const cancelRes = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `l-can-${uid()}`,
         phoneNumber: driver.phone,
-        text: `${langChoice}*4*4*1*2`,
+        text: `${langChoice}*4*4*1*2*3*1`,
         serviceCode: '*842#',
       });
       assertNoFixedEnglishSentence(cancelRes.body.data.response, lang);
@@ -1366,7 +1569,7 @@ describe('Dependable USSD menu integration', () => {
       const noVehRes = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `l-noveh-${uid()}`,
         phoneNumber: noVehDriver.driver.phone,
-        text: `${langChoice}*4*2*1*1`,
+        text: `${langChoice}*4*2*1*2*0800`,
         serviceCode: '*842#',
       });
       assertNoFixedEnglishSentence(noVehRes.body.data.response, lang);
@@ -1383,7 +1586,7 @@ describe('Dependable USSD menu integration', () => {
       const expLicRes = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `l-explic-${uid()}`,
         phoneNumber: expLicDriver.driver.phone,
-        text: `${langChoice}*4*2*1*1`,
+        text: `${langChoice}*4*2*1*2*0800*1`,
         serviceCode: '*842#',
       });
       assertNoFixedEnglishSentence(expLicRes.body.data.response, lang);
@@ -1400,7 +1603,7 @@ describe('Dependable USSD menu integration', () => {
       const shortLicRes = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `l-shortlic-${uid()}`,
         phoneNumber: shortLicDriver.driver.phone,
-        text: `${langChoice}*4*2*1*1`,
+        text: `${langChoice}*4*2*1*2*0800*1`,
         serviceCode: '*842#',
       });
       assertNoFixedEnglishSentence(shortLicRes.body.data.response, lang);
@@ -1417,7 +1620,7 @@ describe('Dependable USSD menu integration', () => {
       const shortPermRes = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `l-shortperm-${uid()}`,
         phoneNumber: shortPermDriver.driver.phone,
-        text: `${langChoice}*4*2*1*1`,
+        text: `${langChoice}*4*2*1*2*0800`,
         serviceCode: '*842#',
       });
       assertNoFixedEnglishSentence(shortPermRes.body.data.response, lang);
@@ -1438,7 +1641,7 @@ describe('Dependable USSD menu integration', () => {
       const invalidStateRes = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `l-invst-${uid()}`,
         phoneNumber: driver.phone,
-        text: `${langChoice}*4*4*1*1`,
+        text: `${langChoice}*4*4*1*1*2*1`,
         serviceCode: '*842#',
       });
       assertNoFixedEnglishSentence(invalidStateRes.body.data.response, lang);
@@ -1452,14 +1655,14 @@ describe('Dependable USSD menu integration', () => {
       const genericErrRes = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `l-gen-${uid()}`,
         phoneNumber: driver.phone,
-        text: `${langChoice}*4*2*1*1`,
+        text: `${langChoice}*4*2*1*2*0800*1`,
         serviceCode: '*842#',
       });
       assertNoFixedEnglishSentence(genericErrRes.body.data.response, lang);
       silentErr.mock.restore();
       mock.restoreAll();
 
-      // 10. All 8 error codes translated without fixed English sentences
+      // 10. All error codes translated without fixed English sentences
       const sampleErrors: AppError[] = [
         Errors.forbidden('LICENSE_EXPIRED', 'Driving license has expired.'),
         Errors.forbidden('LICENSE_EXPIRES_BEFORE_DEPARTURE', 'License expires before departure.'),
@@ -1471,6 +1674,10 @@ describe('Dependable USSD menu integration', () => {
         }),
         Errors.conflict('INVALID_TRIP_STATE', 'Invalid trip state'),
         Errors.notFound('ROUTE_NOT_FOUND', 'Route not found'),
+        Errors.notFound('RETURN_ROUTE_NOT_FOUND', 'Return route not found'),
+        Errors.badRequest('RETURN_TOO_EARLY', 'Return too early', {
+          earliestReturnEat: '2026-12-25 10:00 EAT',
+        }),
         Errors.forbidden('DRIVER_INACTIVE', 'Driver inactive'),
       ];
       for (const appErr of sampleErrors) {

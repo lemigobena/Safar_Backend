@@ -158,7 +158,7 @@ describe('USSD gateway authentication and driver simulator access control', () =
         body: {
           sessionId: `ussd-missing-${fx.tag}`,
           phoneNumber: fx.driverPhone,
-          text: '2*1*1',
+          text: '2*1*2*0800*1*1',
           serviceCode: '*842*4#',
         },
       });
@@ -180,7 +180,7 @@ describe('USSD gateway authentication and driver simulator access control', () =
         body: {
           sessionId: `ussd-wrong-len-${fx.tag}`,
           phoneNumber: fx.driverPhone,
-          text: '2*1*1',
+          text: '2*1*2*0800*1*1',
           serviceCode: '*842*4#',
         },
       });
@@ -194,7 +194,7 @@ describe('USSD gateway authentication and driver simulator access control', () =
         body: {
           sessionId: `ussd-wrong-same-${fx.tag}`,
           phoneNumber: fx.driverPhone,
-          text: '2*1*1',
+          text: '2*1*2*0800*1*1',
           serviceCode: '*842*4#',
         },
       });
@@ -217,7 +217,7 @@ describe('USSD gateway authentication and driver simulator access control', () =
           body: {
             sessionId: `ussd-ok-${fx.tag}`,
             phoneNumber: fx.driverPhone,
-            text: '1*4*1',
+            text: '1*4*1*1',
             serviceCode: '*842#',
           },
         },
@@ -236,7 +236,7 @@ describe('USSD gateway authentication and driver simulator access control', () =
     const res = await apiRequest(fx.baseUrl, 'POST', '/api/ussd/simulator', {
       body: {
         sessionId: `ussd-sim-noauth-${fx.tag}`,
-        text: '2*1*1',
+        text: '2*1*2*0800*1*1',
         serviceCode: '*842*4#',
       },
     });
@@ -254,7 +254,7 @@ describe('USSD gateway authentication and driver simulator access control', () =
       token: passengerToken,
       body: {
         sessionId: `ussd-sim-pax-${fx.tag}`,
-        text: '2*1*1',
+        text: '2*1*2*0800*1*1',
         serviceCode: '*842*4#',
       },
     });
@@ -273,7 +273,7 @@ describe('USSD gateway authentication and driver simulator access control', () =
       body: {
         sessionId: `ussd-sim-phone-${fx.tag}`,
         phoneNumber: fx.driverPhone,
-        text: '2*1*1',
+        text: '2*1*2*0800*1*1',
         serviceCode: '*842*4#',
       },
     });
@@ -298,7 +298,7 @@ describe('USSD gateway authentication and driver simulator access control', () =
       token: missingDriverToken,
       body: {
         sessionId: `ussd-sim-missing-${fx.tag}`,
-        text: '2*1*1',
+        text: '2*1*2*0800*1*1',
         serviceCode: '*842*4#',
       },
     });
@@ -315,7 +315,7 @@ describe('USSD gateway authentication and driver simulator access control', () =
         token: driverToken,
         body: {
           sessionId: `ussd-sim-inactive-${fx.tag}`,
-          text: '2*1*1',
+          text: '2*1*2*0800*1*1',
           serviceCode: '*842*4#',
         },
       });
@@ -347,7 +347,7 @@ describe('USSD gateway authentication and driver simulator access control', () =
       token: stalePhoneDriverToken,
       body: {
         sessionId: `ussd-sim-ok-${fx.tag}`,
-        text: '2*1*1',
+        text: '2*1*2*0800*1*1',
         serviceCode: '*842*4#',
       },
     });

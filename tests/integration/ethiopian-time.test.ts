@@ -278,7 +278,7 @@ describe('Ethiopian Time (EAT / UTC+3) Integration', () => {
     }
   });
 
-  it('shows EAT in USSD departure menu and schedules choice 3 at 08:00 EAT tomorrow', async () => {
+  it('schedules tomorrow 08:00 in EAT via USSD and shows EAT in the SMS', async () => {
     clearRecentSimulatedSms();
 
     const menuRes = await apiRequest<{ type: string; response: string }>(
@@ -298,7 +298,7 @@ describe('Ethiopian Time (EAT / UTC+3) Integration', () => {
 
     assert.equal(menuRes.status, 200);
     assert.equal(menuRes.body.data.type, 'CON');
-    assert.ok(menuRes.body.data.response.includes('Tomorrow 08:00 EAT'));
+    assert.ok(menuRes.body.data.response.includes('Tomorrow'));
     assert.equal(menuRes.body.data.response.includes('UTC'), false);
 
     const beforeDay = addDaysToEthiopianDate(getEthiopianDate(new Date()), 1);
@@ -311,7 +311,7 @@ describe('Ethiopian Time (EAT / UTC+3) Integration', () => {
         body: {
           sessionId: `ussd-eat-${fx.tag}-2`,
           phoneNumber: fx.driverPhone,
-          text: '2*1*3',
+          text: '2*1*2*0800*1*1',
           serviceCode: '*842*4#',
         },
       },
@@ -321,6 +321,8 @@ describe('Ethiopian Time (EAT / UTC+3) Integration', () => {
     assert.equal(announceRes.status, 200);
     assert.equal(announceRes.body.data.type, 'END');
     assert.ok(announceRes.body.data.response.includes('Trip announced'));
+    assert.ok(announceRes.body.data.response.includes('08:00'));
+    assert.equal(announceRes.body.data.response.includes('UTC'), false);
 
     const smsList = getRecentSimulatedSms();
     assert.ok(smsList.length >= 1);
@@ -337,6 +339,6 @@ describe('Ethiopian Time (EAT / UTC+3) Integration', () => {
       const formatted = formatEthiopianDateTime(new Date(t.plannedDeparture));
       return formatted === `${beforeDay} 08:00 EAT` || formatted === `${afterDay} 08:00 EAT`;
     });
-    assert.ok(matchingEatTrip, 'Expected USSD choice 3 trip to be scheduled at 08:00 EAT tomorrow');
+    assert.ok(matchingEatTrip, 'Expected USSD announcement to be scheduled at 08:00 EAT tomorrow');
   });
 });

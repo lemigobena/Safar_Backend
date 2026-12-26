@@ -14,6 +14,7 @@ import { db } from '../../src/config/db.js';
 import { env } from '../../src/config/env.js';
 import type { Models } from '../../src/generated/prisma/contract.d.js';
 import { resetLoginRateLimit } from '../../src/middlewares/rateLimit.middleware.js';
+import { formatShortDateTimeEat } from '../../src/adapters/ussdTexts.js';
 import { formatEthiopianDateTime } from '../../src/utils/ethiopianTime.js';
 import { signAccessToken } from '../../src/utils/jwt.js';
 
@@ -498,7 +499,7 @@ describe('Trip rules integration (compliance, document dates, overlap, delays)',
       body: JSON.stringify({
         sessionId: `ussd-apr-${uid()}`,
         phoneNumber: driver.phone,
-        text: '2*1*3',
+        text: '2*1*2*0800*1*1',
         serviceCode: '*842*4#',
       }),
     });
@@ -629,7 +630,7 @@ describe('Trip rules integration (compliance, document dates, overlap, delays)',
       'PERMIT_EXPIRES_BEFORE_DEPARTURE',
     );
 
-    // USSD slot 2 (+4h) picks vehicle2 (whose permit is valid at +4h) instead of vehicle1 (+2h)
+    // USSD tomorrow 08:00 picks vehicle2 (whose permit is valid then) instead of vehicle1 (+2h)
     const ussdRes = await fetch(`${baseUrl}/api/ussd/session`, {
       method: 'POST',
       headers: {
@@ -639,7 +640,7 @@ describe('Trip rules integration (compliance, document dates, overlap, delays)',
       body: JSON.stringify({
         sessionId: `ussd-perm-${uid()}`,
         phoneNumber: multiVeh.driver.phone,
-        text: '2*1*2',
+        text: '2*1*2*0800*1*1',
         serviceCode: '*842*4#',
       }),
     });
@@ -1505,7 +1506,7 @@ describe('Trip rules integration (compliance, document dates, overlap, delays)',
       body: JSON.stringify({
         sessionId: `ussd-d4-1-${uid()}`,
         phoneNumber: driver.phone,
-        text: '4*1*1',
+        text: '4*1*1*2*1',
         serviceCode: '*842*4#',
       }),
     });
@@ -1515,7 +1516,7 @@ describe('Trip rules integration (compliance, document dates, overlap, delays)',
     assert.ok(delay1Body.data.response.includes('+30m total'));
     assert.ok(
       delay1Body.data.response.includes(
-        formatEthiopianDateTime(new Date(plannedDep.getTime() + 30 * 60_000)),
+        formatShortDateTimeEat(new Date(plannedDep.getTime() + 30 * 60_000)),
       ),
     );
 
@@ -1526,7 +1527,7 @@ describe('Trip rules integration (compliance, document dates, overlap, delays)',
       body: JSON.stringify({
         sessionId: `ussd-d4-2-${uid()}`,
         phoneNumber: driver.phone,
-        text: '4*1*1',
+        text: '4*1*1*2*1',
         serviceCode: '*842*4#',
       }),
     });
@@ -1536,7 +1537,7 @@ describe('Trip rules integration (compliance, document dates, overlap, delays)',
     assert.ok(delay2Body.data.response.includes('+60m total'));
     assert.ok(
       delay2Body.data.response.includes(
-        formatEthiopianDateTime(new Date(plannedDep.getTime() + 60 * 60_000)),
+        formatShortDateTimeEat(new Date(plannedDep.getTime() + 60 * 60_000)),
       ),
     );
   });

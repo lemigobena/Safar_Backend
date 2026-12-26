@@ -772,7 +772,7 @@ describe('Complete trip cancellation integration', () => {
       },
       body: JSON.stringify({
         sessionId: `ussd-${uid()}`,
-        text: '4*1*2',
+        text: '4*1*2*3*1',
         serviceCode: '*842*4#',
       }),
     });

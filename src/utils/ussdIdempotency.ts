@@ -137,6 +137,104 @@ export function createUssdIdempotencyStore<T>(
 
 const defaultUssdIdempotencyStore = createUssdIdempotencyStore<unknown>();
 
+interface TripListSnapshotEntry {
+  tripIds: readonly string[];
+  expiresAt: number;
+}
+
+const tripListSnapshots = new Map<string, TripListSnapshotEntry>();
+
+function buildTripListSnapshotKey(normalizedPhone: string, sessionId: string): string {
+  return JSON.stringify([normalizedPhone, sessionId]);
+}
+
+function pruneExpiredTripListSnapshots(nowMs: number): void {
+  for (const [k, entry] of tripListSnapshots) {
+    if (entry.expiresAt <= nowMs) {
+      tripListSnapshots.delete(k);
+    }
+  }
+}
+
+export function getUssdTripListSnapshot(
+  normalizedPhone: string,
+  sessionId: string,
+  nowMs: number = Date.now(),
+): readonly string[] | null {
+  const key = buildTripListSnapshotKey(normalizedPhone, sessionId);
+  const existing = tripListSnapshots.get(key);
+  if (!existing) {
+    return null;
+  }
+  if (existing.expiresAt <= nowMs) {
+    tripListSnapshots.delete(key);
+    return null;
+  }
+  return existing.tripIds;
+}
+
+export function setUssdTripListSnapshot(
+  normalizedPhone: string,
+  sessionId: string,
+  tripIds: readonly string[],
+  nowMs: number = Date.now(),
+): void {
+  const key = buildTripListSnapshotKey(normalizedPhone, sessionId);
+  const existing = tripListSnapshots.get(key);
+  if (existing && existing.expiresAt > nowMs) {
+    return;
+  }
+  if (existing) {
+    tripListSnapshots.delete(key);
+  }
+
+  if (tripListSnapshots.size >= USSD_IDEMPOTENCY_MAX_ENTRIES) {
+    pruneExpiredTripListSnapshots(nowMs);
+    while (tripListSnapshots.size >= USSD_IDEMPOTENCY_MAX_ENTRIES) {
+      const oldestKey = tripListSnapshots.keys().next().value;
+      if (oldestKey === undefined) break;
+      tripListSnapshots.delete(oldestKey);
+    }
+  }
+
+  tripListSnapshots.set(key, {
+    tripIds: [...tripIds],
+    expiresAt: nowMs + USSD_IDEMPOTENCY_TTL_MS,
+  });
+}
+
+const shownSummaries = new Map<string, { summary: string; expiresAt: number }>();
+
+/** Remembers the summary the driver was asked to confirm in this session. */
+export function rememberUssdSummary(
+  normalizedPhone: string,
+  sessionId: string,
+  summary: string,
+  nowMs: number = Date.now(),
+): void {
+  const key = buildTripListSnapshotKey(normalizedPhone, sessionId);
+  shownSummaries.delete(key);
+  if (shownSummaries.size >= USSD_IDEMPOTENCY_MAX_ENTRIES) {
+    const oldestKey = shownSummaries.keys().next().value;
+    if (oldestKey !== undefined) shownSummaries.delete(oldestKey);
+  }
+  shownSummaries.set(key, { summary, expiresAt: nowMs + USSD_IDEMPOTENCY_TTL_MS });
+}
+
+/**
+ * False when the driver confirmed a different summary from the one computed now. Every step
+ * replays the whole session, so midnight or a route change could otherwise alter the trip.
+ */
+export function matchesShownUssdSummary(
+  normalizedPhone: string,
+  sessionId: string,
+  summary: string,
+  nowMs: number = Date.now(),
+): boolean {
+  const shown = shownSummaries.get(buildTripListSnapshotKey(normalizedPhone, sessionId));
+  return !shown || shown.expiresAt <= nowMs || shown.summary === summary;
+}
+
 export function runWithUssdIdempotency<T>(
   keyParts: UssdIdempotencyKeyParts,
   work: () => Promise<T>,
@@ -146,4 +244,6 @@ export function runWithUssdIdempotency<T>(
 
 export function resetUssdIdempotencyStore(): void {
   defaultUssdIdempotencyStore.reset();
+  tripListSnapshots.clear();
+  shownSummaries.clear();
 }

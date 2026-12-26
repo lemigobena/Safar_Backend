@@ -391,7 +391,7 @@ describe('Driver account security integration', () => {
         headers: authHeaders,
         body: JSON.stringify({
           sessionId: `sim-${uid()}`,
-          text: '1',
+          text: '1*1',
           serviceCode: '*842*4#',
         }),
       });
@@ -430,7 +430,7 @@ describe('Driver account security integration', () => {
         body: JSON.stringify({
           sessionId: `gw-${uid()}`,
           phoneNumber: driver.phone,
-          text: '1',
+          text: '1*1',
           serviceCode: '*842*4#',
         }),
       });

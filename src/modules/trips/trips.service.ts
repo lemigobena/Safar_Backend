@@ -1,4 +1,4 @@
-import { formatDriverTripAlertSms, sendSms } from '../../adapters/ussdSms.adapter.js';
+import { formatDriverTripAlertSms, sendSms } from '../../adapters/sms.js';
 import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import type { Models } from '../../generated/prisma/contract.d.js';
