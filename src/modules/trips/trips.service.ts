@@ -1,4 +1,5 @@
-import { formatDriverTripAlertSms, sendSms } from '../../adapters/sms.js';
+import { formatDriverTripAlertSms } from '../../adapters/sms.js';
+import { sendSmsOrRetry } from '../../adapters/smsRetry.js';
 import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import type { Models } from '../../generated/prisma/contract.d.js';
@@ -1077,8 +1078,8 @@ export async function reportDriverTripDelayOrCancel(
       bookingCode: res.bookingCode,
     });
 
-    try {
-      await sendSms({
+    const sent = await sendSmsOrRetry(
+      {
         to: recipientPhone,
         message,
         lang,
@@ -1087,20 +1088,10 @@ export async function reportDriverTripDelayOrCancel(
           reservationId: res.id,
           event: input.status,
         },
-      });
-      notificationsSent += 1;
-    } catch (err) {
-      const safeError =
-        err instanceof Error
-          ? err.message.replace(/\+?\d[\d\s()-]{6,}\d/g, '[redacted]')
-          : 'Unknown SMS error';
-      console.error('[TripsService] Failed to send trip alert SMS', {
-        tripId: trip.id,
-        reservationId: res.id,
-        event: input.status,
-        error: safeError,
-      });
-    }
+      },
+      `reservation:${res.id}`,
+    );
+    if (sent) notificationsSent += 1;
   }
 
   return {

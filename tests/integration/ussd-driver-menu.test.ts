@@ -10,6 +10,7 @@ import {
   getRecentSimulatedSms,
   setSmsSenderOverride,
 } from '../../src/adapters/ussdSms.adapter.js';
+import { USSD_STRINGS } from '../../src/adapters/ussdTexts.js';
 import { runDriverMenu } from '../../src/adapters/ussdDriverMenu.js';
 import { app } from '../../src/app.js';
 import { db } from '../../src/config/db.js';
@@ -436,6 +437,50 @@ describe('Driver USSD interactive menu integration', () => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
     await db.close();
+  });
+
+  it('says a licence or permit has expired before asking for a route, in EN, AM and AO', async () => {
+    const envCtx = await createBaseHierarchy(ids);
+    const origin = await createStation(ids, envCtx.region.id, `Addis-${envCtx.tag}`, '1');
+    const dest = await createStation(ids, envCtx.region.id, `Adama-${envCtx.tag}`, '2');
+    await createRoute(ids, origin.id, dest.id, '250.00', 100);
+    const past = new Date(Date.now() - 60_000);
+    const byLicence = await createDriverAndVehicle(ids, envCtx.operator.id, envCtx.pinHash, {
+      licenseExpiry: past,
+    });
+    const byPermit = await createDriverAndVehicle(ids, envCtx.operator.id, envCtx.pinHash, {
+      permitExpiry: past,
+    });
+    const announce = async (phoneNumber: string, language: string) =>
+      (
+        await postUssd(baseUrl, ussdHeaders, {
+          sessionId: `exp-${uid()}`,
+          phoneNumber,
+          text: `${language}*4*2`,
+          serviceCode: '*842#',
+        })
+      ).body.data;
+
+    for (const [key, lang] of [['1', 'EN'], ['2', 'AM'], ['3', 'AO']] as const) {
+      const licence = await announce(byLicence.driver.phone, key);
+      assert.equal(licence.type, 'END');
+      assert.equal(licence.response, USSD_STRINGS[lang].errors.LICENSE_EXPIRED);
+      const permit = await announce(byPermit.driver.phone, key);
+      assert.equal(permit.type, 'END');
+      assert.equal(permit.response, USSD_STRINGS[lang].errors.PERMIT_EXPIRED);
+    }
+
+    // One valid vehicle is enough to go on.
+    const now = new Date();
+    const valid = await db.orm.public.Vehicle.create({
+      plateNo: `ET-${uid()}`,
+      seatCapacity: 15,
+      permitExpiry: new Date(now.getTime() + 30 * 24 * 60 * 60_000),
+      driverId: byPermit.driver.id,
+      updatedAt: now,
+    });
+    ids.vehicleIds.push(valid.id);
+    assert.equal((await announce(byPermit.driver.phone, '1')).type, 'CON');
   });
 
   it('repeats a question on a wrong key and lets the session finish, while three wrong keys end it', async () => {

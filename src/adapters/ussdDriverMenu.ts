@@ -23,6 +23,7 @@ import {
   setUssdTripListSnapshot,
 } from '../utils/ussdIdempotency.js';
 import { formatDriverTripAnnouncedSms, sendSms } from './sms.js';
+import { sendSmsOrRetry } from './smsRetry.js';
 import {
   parseChoice,
   parseClock,
@@ -88,18 +89,6 @@ export interface RunDriverMenuParams {
 
 function comparePlainText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function redactPhoneNumbers(text: string): string {
-  return text.replace(/\+?\d[\d\s()-]{6,}\d/g, '[redacted]');
-}
-
-function logDriverMenuError(context: string, sessionId: string, err: unknown): void {
-  const rawMessage = err instanceof Error ? err.message : String(err);
-  console.error(`[UssdDriverMenu] ${context}`, {
-    sessionId,
-    error: redactPhoneNumbers(rawMessage),
-  });
 }
 
 function askPagedChoice<T>(
@@ -262,6 +251,21 @@ async function handleAnnounceAction(
   sendSmsFn: typeof sendSms,
   formatAnnouncedSmsFn: typeof formatDriverTripAnnouncedSms,
 ): Promise<UssdResponsePayload> {
+  // Say it before the driver answers any question they cannot finish.
+  const [account, ownVehicles] = await Promise.all([
+    db.orm.public.Driver.where({ id: driver.id }).first(),
+    getDriverVehicles(driver.id),
+  ]);
+  if (account && account.licenseExpiry.getTime() <= now.getTime()) {
+    return makeUssdResponse(sessionId, 'END', t.errors.LICENSE_EXPIRED, lang);
+  }
+  if (ownVehicles.length === 0) {
+    return makeUssdResponse(sessionId, 'END', t.noValidVehicle, lang);
+  }
+  if (ownVehicles.every((v) => new Date(v.permitExpiry).getTime() <= now.getTime())) {
+    return makeUssdResponse(sessionId, 'END', t.errors.PERMIT_EXPIRED, lang);
+  }
+
   const routes = await db.orm.public.Route.where({ isActive: true })
     .include('originStation')
     .include('destinationStation')
@@ -316,8 +320,7 @@ async function handleAnnounceAction(
     return candidate;
   });
 
-  const vehicles = await getDriverVehicles(driver.id);
-  const validVehicles = vehicles.filter((v) => {
+  const validVehicles = ownVehicles.filter((v) => {
     const permitMs = new Date(v.permitExpiry).getTime();
     return permitMs > now.getTime() && permitMs > depDate.getTime();
   });
@@ -448,18 +451,16 @@ async function handleAnnounceAction(
       plannedDeparture: trip.plannedDeparture,
       fareEtb: trip.officialFareEtb,
     });
-    try {
-      await sendSmsFn({
+    return await sendSmsOrRetry(
+      {
         to: driver.phone,
         message: smsBody,
         lang,
         metadata: { tripId: trip.id, channel: 'USSD' },
-      });
-      return true;
-    } catch (smsErr) {
-      logDriverMenuError('Failed to send trip announcement SMS', sessionId, smsErr);
-      return false;
-    }
+      },
+      `announced:${trip.id}`,
+      sendSmsFn,
+    );
   };
 
   if (reverseRoute && returnDepDate) {
