@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
 import { Errors, sendSuccess } from '../../utils/response.js';
 import { getDriverVehicles } from '../vehicles/vehicles.service.js';
+import { getDriverAlerts } from './alerts.service.js';
 import type { DemandQueryInput } from './drivers.schema.js';
 import { getDriverDemand, getDriverMe } from './drivers.service.js';
 import { getDriverSettlements, getDriverTripSettlement } from './settlements.service.js';
@@ -47,4 +48,12 @@ export const getDriverTripSettlementHandler: RequestHandler = async (req, res) =
   const tripId = validated?.id ?? (Array.isArray(raw) ? (raw[0] ?? '') : (raw ?? ''));
   const ledger = await getDriverTripSettlement(req.user.id, tripId);
   sendSuccess(res, { settlement: ledger }, 200);
+};
+
+export const getDriverAlertsHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const alerts = await getDriverAlerts(req.user.id);
+  sendSuccess(res, alerts, 200);
 };
