@@ -9,6 +9,7 @@ import { logAudit } from '../audit/audit.service.js';
 import type {
   ChangePinInput,
   DeveloperLoginInput,
+  FederalLoginInput,
   PhoneLoginInput,
   RegionalLoginInput,
   StationLoginInput,
@@ -183,8 +184,8 @@ const DUMMY_PASSWORD_HASH =
 
 async function verifyAccountWithLockout<T extends AuthAccountRecord>(params: {
   account: T | null;
-  role: 'DRIVER' | 'PASSENGER' | 'DEVELOPER' | 'REGIONAL_MANAGER';
-  entityType: 'Driver' | 'Passenger' | 'Developer' | 'RegionalManager';
+  role: 'DRIVER' | 'PASSENGER' | 'DEVELOPER' | 'REGIONAL_MANAGER' | 'FEDERAL_MANAGER';
+  entityType: 'Driver' | 'Passenger' | 'Developer' | 'RegionalManager' | 'FederalManager';
   password: string;
   channel: string;
   invalidMessage: string;
@@ -398,6 +399,51 @@ export async function loginDeveloper(input: DeveloperLoginInput) {
     role: 'DEVELOPER' as const,
     user: toSafeDeveloper(verified),
   };
+}
+
+export interface SafeFederalManagerView {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  preferredLang: LanguageCode;
+}
+
+function toSafeFederalManager(fm: SafeFederalManagerView): SafeFederalManagerView {
+  return { id: fm.id, name: fm.name, email: fm.email, phone: fm.phone, preferredLang: fm.preferredLang };
+}
+
+export async function loginFederalManager(input: FederalLoginInput) {
+  const verified = await verifyAccountWithLockout({
+    account: await db.orm.public.FederalManager.where({ email: input.email }).first(),
+    role: 'FEDERAL_MANAGER',
+    entityType: 'FederalManager',
+    password: input.password,
+    channel: input.channel,
+    invalidMessage: 'Invalid email or password',
+    updateAttemptState: async (id, patch) => {
+      await db.orm.public.FederalManager.where({ id }).update(patch);
+    },
+  });
+
+  const token = signAccessToken({
+    sub: verified.id,
+    role: 'FEDERAL_MANAGER',
+    phone: verified.phone,
+    email: verified.email,
+    preferredLang: verified.preferredLang,
+    name: verified.name,
+  });
+
+  return { token, role: 'FEDERAL_MANAGER' as const, user: toSafeFederalManager(verified) };
+}
+
+export async function getAuthenticatedFederalManagerProfile(userId: string) {
+  const fm = await db.orm.public.FederalManager.where({ id: userId }).first();
+  if (!fm) {
+    throw Errors.notFound('FEDERAL_MANAGER_NOT_FOUND', 'Federal manager account not found');
+  }
+  return toSafeFederalManager(fm);
 }
 
 export async function loginRegionalManager(input: RegionalLoginInput) {

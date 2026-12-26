@@ -7,6 +7,7 @@ import {
   changePinHandler,
   developerLoginHandler,
   driverLoginHandler,
+  federalLoginHandler,
   loginHandler,
   logoutHandler,
   meHandler,
@@ -16,6 +17,7 @@ import {
 import {
   changePinSchema,
   developerLoginSchema,
+  federalLoginSchema,
   loginSchema,
   phoneLoginSchema,
   regionalLoginSchema,
@@ -31,6 +33,12 @@ router.post(
   authRateLimiter,
   validate({ body: developerLoginSchema }),
   developerLoginHandler,
+);
+router.post(
+  '/federal/login',
+  authRateLimiter,
+  validate({ body: federalLoginSchema }),
+  federalLoginHandler,
 );
 router.post(
   '/regional/login',

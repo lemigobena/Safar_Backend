@@ -4,6 +4,7 @@ import { logAudit } from '../audit/audit.service.js';
 import type {
   ChangePinInput,
   DeveloperLoginInput,
+  FederalLoginInput,
   LoginInput,
   PhoneLoginInput,
   RegionalLoginInput,
@@ -13,11 +14,13 @@ import {
   changeDriverPin,
   getAuthenticatedDeveloperProfile,
   getAuthenticatedDriverProfile,
+  getAuthenticatedFederalManagerProfile,
   getAuthenticatedPassengerProfile,
   getAuthenticatedRegionalManagerProfile,
   loginByRole,
   loginDeveloper,
   loginDriver,
+  loginFederalManager,
   loginRegionalManager,
   loginStationOperator,
   updateAuthenticatedLanguage,
@@ -46,6 +49,11 @@ export const developerLoginHandler: RequestHandler = async (req, res) => {
   sendSuccess(res, result, 200);
 };
 
+export const federalLoginHandler: RequestHandler = async (req, res) => {
+  const input = req.validated!.body as FederalLoginInput;
+  sendSuccess(res, await loginFederalManager(input), 200);
+};
+
 export const regionalLoginHandler: RequestHandler = async (req, res) => {
   const input = (req.validated?.body ?? req.body) as RegionalLoginInput;
   const result = await loginRegionalManager(input);
@@ -71,6 +79,12 @@ export const meHandler: RequestHandler = async (req, res) => {
 
   if (req.user.role === 'DEVELOPER') {
     const profile = await getAuthenticatedDeveloperProfile(req.user.id);
+    sendSuccess(res, { role: req.user.role, user: profile }, 200);
+    return;
+  }
+
+  if (req.user.role === 'FEDERAL_MANAGER') {
+    const profile = await getAuthenticatedFederalManagerProfile(req.user.id);
     sendSuccess(res, { role: req.user.role, user: profile }, 200);
     return;
   }

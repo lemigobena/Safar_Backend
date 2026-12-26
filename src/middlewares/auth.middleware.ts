@@ -70,6 +70,23 @@ async function resolveAuthenticatedUser(claims: AccessTokenPayload): Promise<Acc
     };
   }
 
+  if (claims.role === 'FEDERAL_MANAGER') {
+    const fm = await db.orm.public.FederalManager.where({ id: claims.sub }).first();
+    if (!fm) return { status: 'missing' };
+    if (!fm.isActive) return { status: 'disabled' };
+    return {
+      status: 'ok',
+      user: {
+        id: fm.id,
+        role: 'FEDERAL_MANAGER',
+        phone: fm.phone,
+        email: fm.email,
+        preferredLang: fm.preferredLang,
+        name: fm.name,
+      },
+    };
+  }
+
   if (claims.role === 'REGIONAL_MANAGER') {
     const rm = await db.orm.public.RegionalManager.where({ id: claims.sub }).first();
     if (!rm) return { status: 'missing' };
