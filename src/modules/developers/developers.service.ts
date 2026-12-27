@@ -80,7 +80,7 @@ const runtimeConfig: SystemRuntimeConfig = {
   authLockoutMinutes: env.AUTH_LOCKOUT_MINUTES,
   ussdShortcode: env.USSD_SERVICE_CODE,
   maintenanceMode: false,
-  readOnlyOperationalAccess: false,
+  readOnlyOperationalAccess: true,
   maxHoldsPerPassenger: 3,
   webhookGraceSeconds: 120,
   jwtAccessTtlMinutes: 30,

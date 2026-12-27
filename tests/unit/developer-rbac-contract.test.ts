@@ -135,7 +135,7 @@ describe('Developer APIs, 7-role RBAC, Rate Limiting, Gateways & Contract Verifi
     assert.equal(devConfigRes.body.success, true);
     assert.equal(devConfigRes.body.data.seatLockTtlMinutes, 10);
     assert.equal(devConfigRes.body.data.ussdShortcode, '*842#');
-    assert.equal(devConfigRes.body.data.readOnlyOperationalAccess, false);
+    assert.equal(devConfigRes.body.data.readOnlyOperationalAccess, true);
 
     for (const role of ALL_SAFAR_ROLES) {
       if (role === 'DEVELOPER' || role === 'FEDERAL_MANAGER') continue;

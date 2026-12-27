@@ -176,7 +176,6 @@ async function run() {
   }
 
   const mercato = await ensureStation('Mercato Bus Terminal', 'Addis Ababa', 'AA');
-  const meskel = await ensureStation('Meskel Square Bus Terminal', 'Addis Ababa', 'AA');
   const hawassa = await ensureStation('Hawassa Central Terminal', 'Hawassa', 'SD');
   const adama = await ensureStation('Adama Bus Terminal', 'Adama', 'OR');
   const bahirDar = await ensureStation('Bahir Dar Regional Terminal', 'Bahir Dar', 'AM');
@@ -473,9 +472,6 @@ async function run() {
     return row;
   }
 
-  const rMeskelHawassa = await ensureRoute(meskel.id, hawassa.id, '650', 275, 4);
-  await ensureRoute(meskel.id, bahirDar.id, '1200', 565, 6);
-  await ensureRoute(meskel.id, adama.id, '220', 99, 2);
   const rAdamaShashemene = await ensureRoute(adama.id, shashemene.id, '320', 155, 3);
 
   // Driver app corridors: both directions, so a driver can also plan the return trip
@@ -485,6 +481,18 @@ async function run() {
   const rAdamaMercato = await ensureRoute(adama.id, mercato.id, '220', 99, 2);
   const rMercatoBahirDar = await ensureRoute(mercato.id, bahirDar.id, '980', 560, 6);
   const rBahirDarMercato = await ensureRoute(bahirDar.id, mercato.id, '980', 560, 6);
+
+  // Mercato is the only Addis Ababa station for now. Databases seeded earlier may still have
+  // Meskel Square: hide it and its routes, but keep the rows because old trips use them.
+  const oldMeskel = await db.orm.public.Station.where({ name: 'Meskel Square Bus Terminal' }).first();
+  if (oldMeskel) {
+    await db.orm.public.Station.where({ id: oldMeskel.id }).update({ isActive: false, updatedAt: now });
+    for (const rt of await db.orm.public.Route.where({ isActive: true }).all()) {
+      if (rt.originStationId === oldMeskel.id || rt.destinationStationId === oldMeskel.id) {
+        await db.orm.public.Route.where({ id: rt.id }).update({ isActive: false, updatedAt: now });
+      }
+    }
+  }
 
   // Backfill stops on remaining routes
   const allRoutes = await db.orm.public.Route.all();
@@ -516,7 +524,7 @@ async function run() {
   const existingFlags = await db.orm.public.TripFlag.all();
   if (existingFlags.length === 0) {
     const flaggedExpiredTrip = await db.orm.public.Trip.create({
-      routeId: rMeskelHawassa.id,
+      routeId: rMercatoHawassa.id,
       stationId: mercato.id,
       driverId: yohannesDrv.id,
       vehicleId: vSuspended.id,
@@ -558,7 +566,7 @@ async function run() {
     });
 
     const resolvedFlagTrip = await db.orm.public.Trip.create({
-      routeId: rMeskelHawassa.id,
+      routeId: rMercatoHawassa.id,
       stationId: mercato.id,
       driverId: dawitDrv.id,
       vehicleId: v1.id,
