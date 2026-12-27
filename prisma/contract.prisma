@@ -48,6 +48,24 @@ enum ApprovalDecision {
   Rejected
 }
 
+enum VehicleCapabilityStatus {
+  passed
+  pending
+  suspended
+}
+
+enum TripFlagType {
+  UnapprovedDeparture
+  MissingData
+  Other
+}
+
+enum TripFlagStatus {
+  open
+  resolved
+  escalated
+}
+
 // ============================================================================
 // Independent User Tables (One per Frontend)
 // ============================================================================
@@ -231,6 +249,7 @@ model Route {
   destinationStationId String
   destinationStation   Station            @relation("DestinationStation", fields: [destinationStationId], references: [id])
   officialFare         Decimal
+  stops                Int                @default(0)
   distanceKm           Int?
   isActive             Boolean            @default(true)
   updatedByFederalId   String?
@@ -245,16 +264,19 @@ model Route {
 }
 
 model Vehicle {
-  id           String             @id @onCreate(uuid())
-  plateNo      String             @unique
-  seatCapacity Int
-  permitExpiry DateTime
-  driverId     String
-  driver       Driver             @relation(fields: [driverId], references: [id])
-  createdAt    DateTime           @default(now())
-  updatedAt    temporal.UpdatedAt
+  id               String                  @id @onCreate(uuid())
+  plateNo          String                  @unique
+  seatCapacity     Int
+  permitExpiry     DateTime
+  capabilityStatus VehicleCapabilityStatus @default(pending)
+  suspensionReason String?
+  lastInspectionAt DateTime?
+  driverId         String
+  driver           Driver                  @relation(fields: [driverId], references: [id])
+  createdAt        DateTime                @default(now())
+  updatedAt        temporal.UpdatedAt
 
-  trips        Trip[]
+  trips            Trip[]
 }
 
 model Trip {
@@ -268,7 +290,9 @@ model Trip {
   vehicleId         String
   vehicle           Vehicle            @relation(fields: [vehicleId], references: [id])
   plannedDeparture  DateTime
+  boardingAt        DateTime?
   actualDeparture   DateTime?
+  arrivedAt         DateTime?
   status            TripStatus         @default(Announced)
   isFlagged         Boolean            @default(false)
   delayOrCancelNote String?
@@ -278,6 +302,23 @@ model Trip {
   reservations      Reservation[]
   approval          Approval?
   settlements       DriverSettlement[]
+  flags             TripFlag[]
+}
+
+model TripFlag {
+  id             String         @id @onCreate(uuid())
+  tripId         String
+  trip           Trip           @relation(fields: [tripId], references: [id])
+  flagType       TripFlagType   @default(UnapprovedDeparture)
+  status         TripFlagStatus @default(open)
+  reasonCode     String?
+  correctionNote String?
+  reviewNote     String?
+  reviewedById   String?
+  reviewedByRole String?
+  reviewedAt     DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      temporal.UpdatedAt
 }
 
 model TripRequest {

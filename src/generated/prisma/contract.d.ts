@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'2d301047f188e1060e4fba590f8867c6b2290c4813625a93fe0519e390939c42'>;
+  StorageHashBase<'1e6b652b19473f8a03c3b2a96e8fb80fe8d970b309a8b29da96b8e2e33d89992'>;
 export type ExecutionHash =
-  ExecutionHashBase<'486c4f7a7056aef113e7eebba6de93560c859e2010763c5ec5c889b936e26019'>;
+  ExecutionHashBase<'68a108ac12a3a157bce65f093554ff291aa59e13dea221703b591b7519d108f1'>;
 export type ProfileHash =
   ProfileHashBase<'acce1918cc027c4643d54a338c3244818bcb05a68c5bf3bee655dc1ed12e8310'>;
 
@@ -363,10 +363,26 @@ type FieldTypeOverrides = {
             | 'Cancelled';
         };
       };
+      readonly TripFlag: {
+        readonly flagType: {
+          readonly output: 'UnapprovedDeparture' | 'MissingData' | 'Other';
+          readonly input: 'UnapprovedDeparture' | 'MissingData' | 'Other';
+        };
+        readonly status: {
+          readonly output: 'open' | 'resolved' | 'escalated';
+          readonly input: 'open' | 'resolved' | 'escalated';
+        };
+      };
       readonly TripRequest: {
         readonly channel: {
           readonly output: 'Web' | 'Mobile' | 'USSD' | 'WalkIn';
           readonly input: 'Web' | 'Mobile' | 'USSD' | 'WalkIn';
+        };
+      };
+      readonly Vehicle: {
+        readonly capabilityStatus: {
+          readonly output: 'passed' | 'pending' | 'suspended';
+          readonly input: 'passed' | 'pending' | 'suspended';
         };
       };
     };
@@ -480,10 +496,26 @@ type ColumnTypeOverrides = {
           | 'Cancelled';
       };
     };
+    readonly TripFlag: {
+      readonly flagType: {
+        readonly output: 'UnapprovedDeparture' | 'MissingData' | 'Other';
+        readonly input: 'UnapprovedDeparture' | 'MissingData' | 'Other';
+      };
+      readonly status: {
+        readonly output: 'open' | 'resolved' | 'escalated';
+        readonly input: 'open' | 'resolved' | 'escalated';
+      };
+    };
     readonly TripRequest: {
       readonly channel: {
         readonly output: 'Web' | 'Mobile' | 'USSD' | 'WalkIn';
         readonly input: 'Web' | 'Mobile' | 'USSD' | 'WalkIn';
+      };
+    };
+    readonly Vehicle: {
+      readonly capabilityStatus: {
+        readonly output: 'passed' | 'pending' | 'suspended';
+        readonly input: 'passed' | 'pending' | 'suspended';
       };
     };
   };
@@ -685,6 +717,7 @@ export namespace Models {
     isActive: FieldOutputTypes['public']['Route']['isActive'];
     officialFare: FieldOutputTypes['public']['Route']['officialFare'];
     originStationId: FieldOutputTypes['public']['Route']['originStationId'];
+    stops: FieldOutputTypes['public']['Route']['stops'];
     updatedAt: FieldOutputTypes['public']['Route']['updatedAt'];
     updatedByFederalId: FieldOutputTypes['public']['Route']['updatedByFederalId'];
     destinationStation: public_Station;
@@ -761,6 +794,8 @@ export namespace Models {
   };
   export type public_Trip = {
     actualDeparture: FieldOutputTypes['public']['Trip']['actualDeparture'];
+    arrivedAt: FieldOutputTypes['public']['Trip']['arrivedAt'];
+    boardingAt: FieldOutputTypes['public']['Trip']['boardingAt'];
     createdAt: FieldOutputTypes['public']['Trip']['createdAt'];
     delayOrCancelNote: FieldOutputTypes['public']['Trip']['delayOrCancelNote'];
     driverId: FieldOutputTypes['public']['Trip']['driverId'];
@@ -774,13 +809,37 @@ export namespace Models {
     vehicleId: FieldOutputTypes['public']['Trip']['vehicleId'];
     approval: public_Approval | null;
     driver: public_Driver;
+    flags: public_TripFlag[];
     reservations: public_Reservation[];
     route: public_Route;
     settlements: public_DriverSettlement[];
     station: public_Station;
     vehicle: public_Vehicle;
     readonly [RelationKeys]?:
-      'approval' | 'driver' | 'reservations' | 'route' | 'settlements' | 'station' | 'vehicle';
+      | 'approval'
+      | 'driver'
+      | 'flags'
+      | 'reservations'
+      | 'route'
+      | 'settlements'
+      | 'station'
+      | 'vehicle';
+  };
+  export type public_TripFlag = {
+    correctionNote: FieldOutputTypes['public']['TripFlag']['correctionNote'];
+    createdAt: FieldOutputTypes['public']['TripFlag']['createdAt'];
+    flagType: FieldOutputTypes['public']['TripFlag']['flagType'];
+    id: FieldOutputTypes['public']['TripFlag']['id'];
+    reasonCode: FieldOutputTypes['public']['TripFlag']['reasonCode'];
+    reviewNote: FieldOutputTypes['public']['TripFlag']['reviewNote'];
+    reviewedAt: FieldOutputTypes['public']['TripFlag']['reviewedAt'];
+    reviewedById: FieldOutputTypes['public']['TripFlag']['reviewedById'];
+    reviewedByRole: FieldOutputTypes['public']['TripFlag']['reviewedByRole'];
+    status: FieldOutputTypes['public']['TripFlag']['status'];
+    tripId: FieldOutputTypes['public']['TripFlag']['tripId'];
+    updatedAt: FieldOutputTypes['public']['TripFlag']['updatedAt'];
+    trip: public_Trip;
+    readonly [RelationKeys]?: 'trip';
   };
   export type public_TripRequest = {
     channel: FieldOutputTypes['public']['TripRequest']['channel'];
@@ -795,12 +854,15 @@ export namespace Models {
     readonly [RelationKeys]?: 'passenger' | 'route';
   };
   export type public_Vehicle = {
+    capabilityStatus: FieldOutputTypes['public']['Vehicle']['capabilityStatus'];
     createdAt: FieldOutputTypes['public']['Vehicle']['createdAt'];
     driverId: FieldOutputTypes['public']['Vehicle']['driverId'];
     id: FieldOutputTypes['public']['Vehicle']['id'];
+    lastInspectionAt: FieldOutputTypes['public']['Vehicle']['lastInspectionAt'];
     permitExpiry: FieldOutputTypes['public']['Vehicle']['permitExpiry'];
     plateNo: FieldOutputTypes['public']['Vehicle']['plateNo'];
     seatCapacity: FieldOutputTypes['public']['Vehicle']['seatCapacity'];
+    suspensionReason: FieldOutputTypes['public']['Vehicle']['suspensionReason'];
     updatedAt: FieldOutputTypes['public']['Vehicle']['updatedAt'];
     driver: public_Driver;
     trips: public_Trip[];
@@ -826,6 +888,7 @@ export declare const models: {
     StationManager: Models.public_StationManager;
     StationOperator: Models.public_StationOperator;
     Trip: Models.public_Trip;
+    TripFlag: Models.public_TripFlag;
     TripRequest: Models.public_TripRequest;
     Vehicle: Models.public_Vehicle;
   };
@@ -2048,6 +2111,16 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly stops: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
+                  };
+                  readonly many: false;
+                };
                 readonly updatedAt: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
@@ -2497,6 +2570,20 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
+                readonly arrivedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly boardingAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
                 readonly createdAt: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
@@ -2655,6 +2742,118 @@ type ContractBase = Omit<
                 },
               ];
             };
+            readonly TripFlag: {
+              columns: {
+                readonly correctionNote: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly flagType: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'UnapprovedDeparture'>;
+                  };
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly reasonCode: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly reviewNote: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly reviewedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly reviewedById: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly reviewedByRole: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly status: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'open'>;
+                  };
+                  readonly many: false;
+                };
+                readonly tripId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [];
+              indexes: readonly [
+                {
+                  readonly name: 'TripFlag_tripId_idx_75da6d97';
+                  readonly prefix: 'TripFlag_tripId_idx';
+                  readonly columns: readonly ['tripId'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'TripFlag';
+                    readonly columns: readonly ['tripId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Trip';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
             readonly TripRequest: {
               columns: {
                 readonly channel: {
@@ -2752,6 +2951,16 @@ type ContractBase = Omit<
             };
             readonly Vehicle: {
               columns: {
+                readonly capabilityStatus: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'pending'>;
+                  };
+                  readonly many: false;
+                };
                 readonly createdAt: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
@@ -2772,6 +2981,13 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly lastInspectionAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
                 readonly permitExpiry: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
@@ -2789,6 +3005,12 @@ type ContractBase = Omit<
                   readonly dataType: 'pg/int4';
                   readonly codecId: 'pg/int4@1';
                   readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly suspensionReason: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly updatedAt: {
@@ -2850,6 +3072,14 @@ type ContractBase = Omit<
               readonly kind: 'valueSet';
               readonly values: readonly ['Locked', 'Confirmed', 'Cancelled', 'Expired'];
             };
+            readonly TripFlagStatus: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['open', 'resolved', 'escalated'];
+            };
+            readonly TripFlagType: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['UnapprovedDeparture', 'MissingData', 'Other'];
+            };
             readonly TripStatus: {
               readonly kind: 'valueSet';
               readonly values: readonly [
@@ -2862,6 +3092,10 @@ type ContractBase = Omit<
                 'Rejected',
                 'Cancelled',
               ];
+            };
+            readonly VehicleCapabilityStatus: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['passed', 'pending', 'suspended'];
             };
           };
         };
@@ -2908,6 +3142,7 @@ type ContractBase = Omit<
       readonly model: 'StationOperator';
     };
     readonly Trip: { readonly namespace: 'public' & NamespaceId; readonly model: 'Trip' };
+    readonly TripFlag: { readonly namespace: 'public' & NamespaceId; readonly model: 'TripFlag' };
     readonly TripRequest: {
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'TripRequest';
@@ -4047,6 +4282,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly stops: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
               readonly updatedAt: {
                 readonly nullable: false;
                 readonly type: {
@@ -4128,6 +4367,7 @@ type ContractBase = Omit<
                 readonly isActive: { readonly column: 'isActive' };
                 readonly officialFare: { readonly column: 'officialFare' };
                 readonly originStationId: { readonly column: 'originStationId' };
+                readonly stops: { readonly column: 'stops' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
                 readonly updatedByFederalId: { readonly column: 'updatedByFederalId' };
               };
@@ -4543,6 +4783,22 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                 };
               };
+              readonly arrivedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly boardingAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
               readonly createdAt: {
                 readonly nullable: false;
                 readonly type: {
@@ -4625,6 +4881,17 @@ type ContractBase = Omit<
                   readonly targetFields: readonly ['id'];
                 };
               };
+              readonly flags: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'TripFlag';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['tripId'];
+                };
+              };
               readonly reservations: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -4689,6 +4956,8 @@ type ContractBase = Omit<
               readonly namespaceId: 'public';
               readonly fields: {
                 readonly actualDeparture: { readonly column: 'actualDeparture' };
+                readonly arrivedAt: { readonly column: 'arrivedAt' };
+                readonly boardingAt: { readonly column: 'boardingAt' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly delayOrCancelNote: { readonly column: 'delayOrCancelNote' };
                 readonly driverId: { readonly column: 'driverId' };
@@ -4700,6 +4969,99 @@ type ContractBase = Omit<
                 readonly status: { readonly column: 'status' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
                 readonly vehicleId: { readonly column: 'vehicleId' };
+              };
+            };
+          };
+          readonly TripFlag: {
+            readonly fields: {
+              readonly correctionNote: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly flagType: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly reasonCode: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly reviewNote: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly reviewedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly reviewedById: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly reviewedByRole: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly status: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly tripId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+            };
+            readonly relations: {
+              readonly trip: {
+                readonly to: { readonly namespace: 'public' & NamespaceId; readonly model: 'Trip' };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['tripId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'TripFlag';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly correctionNote: { readonly column: 'correctionNote' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly flagType: { readonly column: 'flagType' };
+                readonly id: { readonly column: 'id' };
+                readonly reasonCode: { readonly column: 'reasonCode' };
+                readonly reviewNote: { readonly column: 'reviewNote' };
+                readonly reviewedAt: { readonly column: 'reviewedAt' };
+                readonly reviewedById: { readonly column: 'reviewedById' };
+                readonly reviewedByRole: { readonly column: 'reviewedByRole' };
+                readonly status: { readonly column: 'status' };
+                readonly tripId: { readonly column: 'tripId' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
               };
             };
           };
@@ -4784,6 +5146,10 @@ type ContractBase = Omit<
           };
           readonly Vehicle: {
             readonly fields: {
+              readonly capabilityStatus: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly createdAt: {
                 readonly nullable: false;
                 readonly type: {
@@ -4800,6 +5166,14 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly lastInspectionAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
               readonly permitExpiry: {
                 readonly nullable: false;
                 readonly type: {
@@ -4815,6 +5189,10 @@ type ContractBase = Omit<
               readonly seatCapacity: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly suspensionReason: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly updatedAt: {
                 readonly nullable: false;
@@ -4851,12 +5229,15 @@ type ContractBase = Omit<
               readonly table: 'Vehicle';
               readonly namespaceId: 'public';
               readonly fields: {
+                readonly capabilityStatus: { readonly column: 'capabilityStatus' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly driverId: { readonly column: 'driverId' };
                 readonly id: { readonly column: 'id' };
+                readonly lastInspectionAt: { readonly column: 'lastInspectionAt' };
                 readonly permitExpiry: { readonly column: 'permitExpiry' };
                 readonly plateNo: { readonly column: 'plateNo' };
                 readonly seatCapacity: { readonly column: 'seatCapacity' };
+                readonly suspensionReason: { readonly column: 'suspensionReason' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
               };
             };
@@ -4912,6 +5293,22 @@ type ContractBase = Omit<
               { readonly name: 'Expired'; readonly value: 'Expired' },
             ];
           };
+          readonly TripFlagStatus: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'open'; readonly value: 'open' },
+              { readonly name: 'resolved'; readonly value: 'resolved' },
+              { readonly name: 'escalated'; readonly value: 'escalated' },
+            ];
+          };
+          readonly TripFlagType: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'UnapprovedDeparture'; readonly value: 'UnapprovedDeparture' },
+              { readonly name: 'MissingData'; readonly value: 'MissingData' },
+              { readonly name: 'Other'; readonly value: 'Other' },
+            ];
+          };
           readonly TripStatus: {
             readonly codecId: 'pg/text@1';
             readonly members: readonly [
@@ -4923,6 +5320,14 @@ type ContractBase = Omit<
               { readonly name: 'Delayed'; readonly value: 'Delayed' },
               { readonly name: 'Rejected'; readonly value: 'Rejected' },
               { readonly name: 'Cancelled'; readonly value: 'Cancelled' },
+            ];
+          };
+          readonly VehicleCapabilityStatus: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'passed'; readonly value: 'passed' },
+              { readonly name: 'pending'; readonly value: 'pending' },
+              { readonly name: 'suspended'; readonly value: 'suspended' },
             ];
           };
         };
@@ -4958,6 +5363,16 @@ type ContractBase = Omit<
             { readonly name: 'Cancelled'; readonly value: 'Cancelled' },
             { readonly name: 'Expired'; readonly value: 'Expired' },
           ];
+          readonly TripFlagStatus: readonly [
+            { readonly name: 'open'; readonly value: 'open' },
+            { readonly name: 'resolved'; readonly value: 'resolved' },
+            { readonly name: 'escalated'; readonly value: 'escalated' },
+          ];
+          readonly TripFlagType: readonly [
+            { readonly name: 'UnapprovedDeparture'; readonly value: 'UnapprovedDeparture' },
+            { readonly name: 'MissingData'; readonly value: 'MissingData' },
+            { readonly name: 'Other'; readonly value: 'Other' },
+          ];
           readonly TripStatus: readonly [
             { readonly name: 'Announced'; readonly value: 'Announced' },
             { readonly name: 'Boarding'; readonly value: 'Boarding' },
@@ -4967,6 +5382,11 @@ type ContractBase = Omit<
             { readonly name: 'Delayed'; readonly value: 'Delayed' },
             { readonly name: 'Rejected'; readonly value: 'Rejected' },
             { readonly name: 'Cancelled'; readonly value: 'Cancelled' },
+          ];
+          readonly VehicleCapabilityStatus: readonly [
+            { readonly name: 'passed'; readonly value: 'passed' },
+            { readonly name: 'pending'; readonly value: 'pending' },
+            { readonly name: 'suspended'; readonly value: 'suspended' },
           ];
         };
       };
@@ -5336,6 +5756,31 @@ type ContractBase = Omit<
           };
           readonly ref: {
             readonly entry: 'Trip';
+            readonly field: 'updatedAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv4'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'TripFlag';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'TripFlag';
             readonly field: 'updatedAt';
             readonly namespace: 'public';
           };

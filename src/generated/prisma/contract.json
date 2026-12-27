@@ -68,6 +68,10 @@
       "model": "Trip",
       "namespace": "public"
     },
+    "TripFlag": {
+      "model": "TripFlag",
+      "namespace": "public"
+    },
     "TripRequest": {
       "model": "TripRequest",
       "namespace": "public"
@@ -187,6 +191,40 @@
               }
             ]
           },
+          "TripFlagStatus": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "open",
+                "value": "open"
+              },
+              {
+                "name": "resolved",
+                "value": "resolved"
+              },
+              {
+                "name": "escalated",
+                "value": "escalated"
+              }
+            ]
+          },
+          "TripFlagType": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "UnapprovedDeparture",
+                "value": "UnapprovedDeparture"
+              },
+              {
+                "name": "MissingData",
+                "value": "MissingData"
+              },
+              {
+                "name": "Other",
+                "value": "Other"
+              }
+            ]
+          },
           "TripStatus": {
             "codecId": "pg/text@1",
             "members": [
@@ -221,6 +259,23 @@
               {
                 "name": "Cancelled",
                 "value": "Cancelled"
+              }
+            ]
+          },
+          "VehicleCapabilityStatus": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "passed",
+                "value": "passed"
+              },
+              {
+                "name": "pending",
+                "value": "pending"
+              },
+              {
+                "name": "suspended",
+                "value": "suspended"
               }
             ]
           }
@@ -2089,6 +2144,13 @@
                   "kind": "scalar"
                 }
               },
+              "stops": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
               "updatedAt": {
                 "nullable": false,
                 "type": {
@@ -2209,6 +2271,9 @@
                 },
                 "originStationId": {
                   "column": "originStationId"
+                },
+                "stops": {
+                  "column": "stops"
                 },
                 "updatedAt": {
                   "column": "updatedAt"
@@ -2865,6 +2930,26 @@
                   }
                 }
               },
+              "arrivedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "boardingAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
               "createdAt": {
                 "nullable": false,
                 "type": {
@@ -2991,6 +3076,21 @@
                   "namespace": "public"
                 }
               },
+              "flags": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "tripId"
+                  ]
+                },
+                "to": {
+                  "model": "TripFlag",
+                  "namespace": "public"
+                }
+              },
               "reservations": {
                 "cardinality": "1:N",
                 "on": {
@@ -3075,6 +3175,12 @@
                 "actualDeparture": {
                   "column": "actualDeparture"
                 },
+                "arrivedAt": {
+                  "column": "arrivedAt"
+                },
+                "boardingAt": {
+                  "column": "boardingAt"
+                },
                 "createdAt": {
                   "column": "createdAt"
                 },
@@ -3111,6 +3217,175 @@
               },
               "namespaceId": "public",
               "table": "Trip"
+            }
+          },
+          "TripFlag": {
+            "fields": {
+              "correctionNote": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "flagType": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "TripFlagType",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "reasonCode": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "reviewNote": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "reviewedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "reviewedById": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "reviewedByRole": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "status": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "TripFlagStatus",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "tripId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              }
+            },
+            "relations": {
+              "trip": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "tripId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Trip",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "correctionNote": {
+                  "column": "correctionNote"
+                },
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "flagType": {
+                  "column": "flagType"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "reasonCode": {
+                  "column": "reasonCode"
+                },
+                "reviewNote": {
+                  "column": "reviewNote"
+                },
+                "reviewedAt": {
+                  "column": "reviewedAt"
+                },
+                "reviewedById": {
+                  "column": "reviewedById"
+                },
+                "reviewedByRole": {
+                  "column": "reviewedByRole"
+                },
+                "status": {
+                  "column": "status"
+                },
+                "tripId": {
+                  "column": "tripId"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                }
+              },
+              "namespaceId": "public",
+              "table": "TripFlag"
             }
           },
           "TripRequest": {
@@ -3241,6 +3516,19 @@
           },
           "Vehicle": {
             "fields": {
+              "capabilityStatus": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "VehicleCapabilityStatus",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
               "createdAt": {
                 "nullable": false,
                 "type": {
@@ -3265,6 +3553,16 @@
                   "kind": "scalar"
                 }
               },
+              "lastInspectionAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
               "permitExpiry": {
                 "nullable": false,
                 "type": {
@@ -3286,6 +3584,13 @@
                 "nullable": false,
                 "type": {
                   "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "suspensionReason": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
                   "kind": "scalar"
                 }
               },
@@ -3335,6 +3640,9 @@
             },
             "storage": {
               "fields": {
+                "capabilityStatus": {
+                  "column": "capabilityStatus"
+                },
                 "createdAt": {
                   "column": "createdAt"
                 },
@@ -3344,6 +3652,9 @@
                 "id": {
                   "column": "id"
                 },
+                "lastInspectionAt": {
+                  "column": "lastInspectionAt"
+                },
                 "permitExpiry": {
                   "column": "permitExpiry"
                 },
@@ -3352,6 +3663,9 @@
                 },
                 "seatCapacity": {
                   "column": "seatCapacity"
+                },
+                "suspensionReason": {
+                  "column": "suspensionReason"
                 },
                 "updatedAt": {
                   "column": "updatedAt"
@@ -4908,6 +5222,15 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "stops": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
+                  "nullable": false
+                },
                 "updatedAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -5492,6 +5815,22 @@
                     "precision": 3
                   }
                 },
+                "arrivedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "boardingAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
                 "createdAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -5694,6 +6033,152 @@
               },
               "uniques": []
             },
+            "TripFlag": {
+              "checks": [
+                {
+                  "expression": "\"flagType\" IN ('UnapprovedDeparture', 'MissingData', 'Other')",
+                  "name": "TripFlag_flagType_check_d111def5",
+                  "prefix": "TripFlag_flagType_check"
+                },
+                {
+                  "expression": "\"status\" IN ('open', 'resolved', 'escalated')",
+                  "name": "TripFlag_status_check_3cc0f92a",
+                  "prefix": "TripFlag_status_check"
+                }
+              ],
+              "columns": {
+                "correctionNote": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "createdAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "flagType": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "UnapprovedDeparture"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "TripFlagType",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "reasonCode": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "reviewNote": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "reviewedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "reviewedById": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "reviewedByRole": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "status": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "open"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "TripFlagStatus",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "tripId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "TripFlag_tripId_idx_75da6d97"
+                  },
+                  "source": {
+                    "columns": [
+                      "tripId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "TripFlag"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Trip"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "tripId"
+                  ],
+                  "name": "TripFlag_tripId_idx_75da6d97",
+                  "prefix": "TripFlag_tripId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": []
+            },
             "TripRequest": {
               "checks": [
                 {
@@ -5825,7 +6310,29 @@
               "uniques": []
             },
             "Vehicle": {
+              "checks": [
+                {
+                  "expression": "\"capabilityStatus\" IN ('passed', 'pending', 'suspended')",
+                  "name": "Vehicle_capabilityStatus_check_b075bc64",
+                  "prefix": "Vehicle_capabilityStatus_check"
+                }
+              ],
               "columns": {
+                "capabilityStatus": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "pending"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "VehicleCapabilityStatus",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
                 "createdAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -5848,6 +6355,14 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "lastInspectionAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
                 "permitExpiry": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -5865,6 +6380,11 @@
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
                   "nullable": false
+                },
+                "suspensionReason": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "updatedAt": {
                   "codecId": "pg/timestamptz-date@1",
@@ -5970,6 +6490,22 @@
                 "Expired"
               ]
             },
+            "TripFlagStatus": {
+              "kind": "valueSet",
+              "values": [
+                "open",
+                "resolved",
+                "escalated"
+              ]
+            },
+            "TripFlagType": {
+              "kind": "valueSet",
+              "values": [
+                "UnapprovedDeparture",
+                "MissingData",
+                "Other"
+              ]
+            },
             "TripStatus": {
               "kind": "valueSet",
               "values": [
@@ -5982,6 +6518,14 @@
                 "Rejected",
                 "Cancelled"
               ]
+            },
+            "VehicleCapabilityStatus": {
+              "kind": "valueSet",
+              "values": [
+                "passed",
+                "pending",
+                "suspended"
+              ]
             }
           }
         },
@@ -5989,10 +6533,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "2d301047f188e1060e4fba590f8867c6b2290c4813625a93fe0519e390939c42"
+    "storageHash": "1e6b652b19473f8a03c3b2a96e8fb80fe8d970b309a8b29da96b8e2e33d89992"
   },
   "execution": {
-    "executionHash": "486c4f7a7056aef113e7eebba6de93560c859e2010763c5ec5c889b936e26019",
+    "executionHash": "68a108ac12a3a157bce65f093554ff291aa59e13dea221703b591b7519d108f1",
     "mutations": {
       "defaults": [
         {
@@ -6429,6 +6973,38 @@
           },
           "ref": {
             "entry": "Trip",
+            "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv4",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "TripFlag",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "TripFlag",
             "field": "updatedAt",
             "namespace": "public"
           }

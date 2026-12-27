@@ -1,0 +1,590 @@
+import bcrypt from 'bcryptjs';
+import { db } from '../config/db.js';
+
+const REGIONS = [
+  { code: 'AA', name: 'Addis Ababa' },
+  { code: 'AF', name: 'Afar' },
+  { code: 'AM', name: 'Amhara' },
+  { code: 'BG', name: 'Benishangul-Gumuz' },
+  { code: 'CE', name: 'Central Ethiopia' },
+  { code: 'DD', name: 'Dire Dawa' },
+  { code: 'GA', name: 'Gambela' },
+  { code: 'HR', name: 'Harari' },
+  { code: 'OR', name: 'Oromia' },
+  { code: 'SD', name: 'Sidama' },
+  { code: 'SE', name: 'South Ethiopia' },
+  { code: 'SM', name: 'Somali' },
+  { code: 'SW', name: 'South West Ethiopia' },
+  { code: 'TG', name: 'Tigray' },
+] as const;
+
+const PASSENGERS = [
+  { name: 'Demo Passenger', phone: '+251911000001', lang: 'EN' as const },
+  { name: 'Smoke Test Passenger', phone: '+251922640261', lang: 'EN' as const },
+  { name: 'Flutter E2E Updated', phone: '+251998594208', lang: 'AM' as const },
+  { name: 'Flutter E2E Two', phone: '+251995128413', lang: 'AO' as const },
+  { name: 'Misganaw Habtamu', phone: '+251902393474', lang: 'EN' as const },
+  { name: 'Abebe Kebede', phone: '+251911100002', lang: 'EN' as const },
+  { name: 'Bontu Tadesse', phone: '+251911100003', lang: 'AO' as const },
+  { name: 'Selamawit Desta', phone: '+251911100004', lang: 'AM' as const },
+  { name: 'Yonas Mulugeta', phone: '+251911100005', lang: 'EN' as const },
+  { name: 'Hanna Bekele', phone: '+251911100006', lang: 'AM' as const },
+  { name: 'Gemechu Dinka', phone: '+251911100007', lang: 'AO' as const },
+  { name: 'Meron Hailu', phone: '+251911100008', lang: 'EN' as const },
+  { name: 'Fekadu Regassa', phone: '+251911100009', lang: 'AO' as const },
+  { name: 'Rahel Getahun', phone: '+251911100010', lang: 'AM' as const },
+  { name: 'Samuel Tesfaye', phone: '+251911100011', lang: 'EN' as const },
+  { name: 'Amina Hassan', phone: '+251911100012', lang: 'EN' as const },
+  { name: 'Zelalem Mengistu', phone: '+251911100013', lang: 'AM' as const },
+  { name: 'Bethlehem Girma', phone: '+251911100014', lang: 'EN' as const },
+  { name: 'Obsa Kebede', phone: '+251911100015', lang: 'AO' as const },
+];
+
+async function run() {
+  const now = new Date();
+  const nextYear = new Date(now.getTime() + 365 * 24 * 60 * 60_000);
+  const devPassHash = await bcrypt.hash('SafarPass123', 10);
+  const mgrPassHash = await bcrypt.hash('safar-manager-2026', 10);
+  const opPassHash = await bcrypt.hash('safar-dispatch-2026', 10);
+  const driverPinHash = await bcrypt.hash('123456', 10);
+
+  // 1. Ensure all 14 official Ethiopian Regions exist
+  const regionMap = new Map<string, string>();
+  for (const r of REGIONS) {
+    let row = await db.orm.public.Region.where({ code: r.code }).first();
+    if (!row) {
+      row = await db.orm.public.Region.create({
+        code: r.code,
+        name: r.name,
+        updatedAt: now,
+      });
+    }
+    regionMap.set(r.code, row.id);
+  }
+
+  // 2. Ensure Developer accounts exist
+  let dev = await db.orm.public.Developer.where({ email: 'lemi.dev@safar.gov.et' }).first();
+  if (!dev) {
+    dev = await db.orm.public.Developer.create({
+      name: 'Lemi Gobena',
+      email: 'lemi.dev@safar.gov.et',
+      phone: '+251900000001',
+      passwordHash: devPassHash,
+      preferredLang: 'EN',
+      readOnlyAccess: false,
+      updatedAt: now,
+    });
+  }
+  const existingAdminDev = await db.orm.public.Developer.where({ email: 'dev@safar.local' }).first();
+  if (!existingAdminDev) {
+    await db.orm.public.Developer.create({
+      name: 'Safar Dev Admin',
+      email: 'dev@safar.local',
+      phone: '+251900000099',
+      passwordHash: devPassHash,
+      preferredLang: 'EN',
+      readOnlyAccess: true,
+      updatedAt: now,
+    });
+  }
+
+  // 3. Ensure Federal Manager exists
+  let fed = await db.orm.public.FederalManager.where({ email: 'solomon.mol@safar.gov.et' }).first();
+  if (!fed) {
+    fed = await db.orm.public.FederalManager.create({
+      name: 'Dr. Solomon Mengistu',
+      email: 'solomon.mol@safar.gov.et',
+      phone: '+251900000401',
+      passwordHash: devPassHash,
+      preferredLang: 'EN',
+      registeredByDevId: dev.id,
+      updatedAt: now,
+    });
+  }
+
+  // 4. Ensure Regional Managers exist for the 6 newly added regions
+  const extraRegionalManagers = [
+    { code: 'AF', name: 'Ali Mohammed', email: 'ali.rm@safar.gov.et', phone: '+251911000506', lang: 'EN' as const },
+    { code: 'BG', name: 'Basha Guma', email: 'basha.rm@safar.gov.et', phone: '+251911000507', lang: 'EN' as const },
+    { code: 'CE', name: 'Tsegaye Bekele', email: 'tsegaye.rm@safar.gov.et', phone: '+251911000508', lang: 'AM' as const },
+    { code: 'GA', name: 'Gatluak Nyoat', email: 'gatluak.rm@safar.gov.et', phone: '+251911000509', lang: 'EN' as const },
+    { code: 'HR', name: 'Fatiya Abdullahi', email: 'fatiya.rm@safar.gov.et', phone: '+251911000510', lang: 'AO' as const },
+    { code: 'SW', name: 'Alemayehu Shiferaw', email: 'alemayehu.rm@safar.gov.et', phone: '+251911000511', lang: 'AM' as const },
+  ];
+  for (const rm of extraRegionalManagers) {
+    const exists = await db.orm.public.RegionalManager.where({ email: rm.email }).first();
+    if (!exists) {
+      await db.orm.public.RegionalManager.create({
+        name: rm.name,
+        email: rm.email,
+        phone: rm.phone,
+        passwordHash: devPassHash,
+        preferredLang: rm.lang,
+        regionId: regionMap.get(rm.code)!,
+        registeredByFedId: fed.id,
+        registeredByDevId: dev.id,
+        updatedAt: now,
+      });
+    }
+  }
+
+  // Pick AA & OR regional managers for station managers
+  const aaRegMgr =
+    (await db.orm.public.RegionalManager.where({ regionId: regionMap.get('AA')! }).first()) ??
+    (await db.orm.public.RegionalManager.first())!;
+  const orRegMgr =
+    (await db.orm.public.RegionalManager.where({ regionId: regionMap.get('OR')! }).first()) ??
+    aaRegMgr;
+
+  // 5. Ensure key Stations exist
+  async function ensureStation(name: string, city: string, regionCode: string) {
+    let st = await db.orm.public.Station.where({ name }).first();
+    if (!st) {
+      st = await db.orm.public.Station.create({
+        name,
+        city,
+        regionId: regionMap.get(regionCode)!,
+        isActive: true,
+        updatedAt: now,
+      });
+    }
+    return st;
+  }
+
+  const mercato = await ensureStation('Mercato Bus Terminal', 'Addis Ababa', 'AA');
+  const meskel = await ensureStation('Meskel Square Bus Terminal', 'Addis Ababa', 'AA');
+  const hawassa = await ensureStation('Hawassa Central Terminal', 'Hawassa', 'SD');
+  const adama = await ensureStation('Adama Bus Terminal', 'Adama', 'OR');
+  const bahirDar = await ensureStation('Bahir Dar Regional Terminal', 'Bahir Dar', 'AM');
+  const shashemene = await ensureStation('Shashemene Main Terminal', 'Shashemene', 'OR');
+
+  // 6. Ensure Station Managers (from Bekalu's JSON)
+  async function ensureStationManager(opts: {
+    name: string;
+    email: string;
+    phone: string;
+    stationId: string;
+    regionalId: string;
+  }) {
+    let row = await db.orm.public.StationManager.where({ email: opts.email }).first();
+    if (!row) {
+      row = await db.orm.public.StationManager.create({
+        name: opts.name,
+        email: opts.email,
+        phone: opts.phone,
+        passwordHash: mgrPassHash,
+        preferredLang: 'EN',
+        isActive: true,
+        stationId: opts.stationId,
+        registeredByRegionalId: opts.regionalId,
+        updatedAt: now,
+      });
+    }
+    return row;
+  }
+
+  const mekdesSm = await ensureStationManager({
+    name: 'Mekdes Hailu',
+    email: 'mekdes.sm@safar.gov.et',
+    phone: '+251911500100',
+    stationId: mercato.id,
+    regionalId: aaRegMgr.id,
+  });
+  const girmaSm = await ensureStationManager({
+    name: 'Girma Tadesse',
+    email: 'girma.sm@safar.gov.et',
+    phone: '+251911500200',
+    stationId: adama.id,
+    regionalId: orRegMgr.id,
+  });
+
+  // 7. Ensure Station Operators (from Olit & Bekalu's JSON)
+  async function ensureStationOperator(opts: {
+    name: string;
+    email: string;
+    phone: string;
+    stationId: string;
+    managerId: string;
+    isActive: boolean;
+  }) {
+    let row = await db.orm.public.StationOperator.where({ email: opts.email }).first();
+    if (!row) {
+      row = await db.orm.public.StationOperator.create({
+        name: opts.name,
+        email: opts.email,
+        phone: opts.phone,
+        passwordHash: opPassHash,
+        preferredLang: 'EN',
+        isActive: opts.isActive,
+        assignedStationId: opts.stationId,
+        registeredByManagerId: opts.managerId,
+        updatedAt: now,
+      });
+    }
+    return row;
+  }
+
+  const abebeOp = await ensureStationOperator({
+    name: 'Abebe Tadesse',
+    email: 'abebe.op@safar.gov.et',
+    phone: '+251911248092',
+    stationId: mercato.id,
+    managerId: mekdesSm.id,
+    isActive: true,
+  });
+  await ensureStationOperator({
+    name: 'Tigist Alemayehu',
+    email: 'tigist.op@safar.gov.et',
+    phone: '+251922334455',
+    stationId: mercato.id,
+    managerId: mekdesSm.id,
+    isActive: true,
+  });
+  await ensureStationOperator({
+    name: 'Dawit Teshome',
+    email: 'dawit.op@safar.gov.et',
+    phone: '+251933445566',
+    stationId: mercato.id,
+    managerId: mekdesSm.id,
+    isActive: false,
+  });
+  await ensureStationOperator({
+    name: 'Bontu Kebede',
+    email: 'bontu.op@safar.gov.et',
+    phone: '+251944112233',
+    stationId: adama.id,
+    managerId: girmaSm.id,
+    isActive: true,
+  });
+
+  // 8. Ensure Misganaw & Demo Passengers exist
+  for (const p of PASSENGERS) {
+    const exists = await db.orm.public.Passenger.where({ phone: p.phone }).first();
+    if (!exists) {
+      await db.orm.public.Passenger.create({
+        name: p.name,
+        phone: p.phone,
+        passwordHash: devPassHash,
+        preferredLang: p.lang,
+        isActive: true,
+        updatedAt: now,
+      });
+    }
+  }
+
+  // 9. Ensure Station-Manager Drivers & Vehicles (with capabilityStatus!)
+  async function ensureDriver(opts: {
+    name: string;
+    phone: string;
+    nationalId: string;
+    licenseNo: string;
+    licenseExpiry: Date;
+    isActive: boolean;
+  }) {
+    let row = await db.orm.public.Driver.where({ phone: opts.phone }).first();
+    if (!row) {
+      const byNid = await db.orm.public.Driver.where({ nationalId: opts.nationalId }).first();
+      if (byNid) return byNid;
+      row = await db.orm.public.Driver.create({
+        name: opts.name,
+        phone: opts.phone,
+        nationalId: opts.nationalId,
+        licenseNo: opts.licenseNo,
+        licenseExpiry: opts.licenseExpiry,
+        passwordHash: driverPinHash,
+        preferredLang: 'EN',
+        isActive: opts.isActive,
+        registeredByOperatorId: abebeOp.id,
+        updatedAt: now,
+      });
+    }
+    return row;
+  }
+
+  const dawitDrv = await ensureDriver({
+    name: 'Dawit Kebede',
+    phone: '+251911234567',
+    nationalId: 'FAN-89241033',
+    licenseNo: 'ET-DL-492018',
+    licenseExpiry: new Date('2027-08-30T00:00:00.000Z'),
+    isActive: true,
+  });
+  const solomonDrv = await ensureDriver({
+    name: 'Solomon Bekele',
+    phone: '+251922987654',
+    nationalId: 'FAN-44109821',
+    licenseNo: 'ET-DL-381920',
+    licenseExpiry: new Date('2027-06-15T00:00:00.000Z'),
+    isActive: true,
+  });
+  const yohannesDrv = await ensureDriver({
+    name: 'Yohannes Girma',
+    phone: '+251933456789',
+    nationalId: 'FAN-31894012',
+    licenseNo: 'ET-DL-204911',
+    licenseExpiry: new Date('2026-12-01T00:00:00.000Z'),
+    isActive: true,
+  });
+  const bekeleDrv = await ensureDriver({
+    name: 'Bekele Tulu',
+    phone: '+251911882210',
+    nationalId: 'FAN-1029384',
+    licenseNo: 'ET-DL-119842',
+    licenseExpiry: new Date('2027-02-10T00:00:00.000Z'),
+    isActive: false,
+  });
+
+  async function ensureVehicle(opts: {
+    plateNo: string;
+    seatCapacity: number;
+    permitExpiry: Date;
+    driverId: string;
+    capabilityStatus: 'passed' | 'pending' | 'suspended';
+    suspensionReason: string | null;
+    lastInspectionAt: Date;
+  }) {
+    let row = await db.orm.public.Vehicle.where({ plateNo: opts.plateNo }).first();
+    if (!row) {
+      row = await db.orm.public.Vehicle.create({
+        plateNo: opts.plateNo,
+        seatCapacity: opts.seatCapacity,
+        permitExpiry: opts.permitExpiry,
+        driverId: opts.driverId,
+        capabilityStatus: opts.capabilityStatus,
+        suspensionReason: opts.suspensionReason,
+        lastInspectionAt: opts.lastInspectionAt,
+        updatedAt: now,
+      });
+    } else {
+      await db.orm.public.Vehicle.where({ id: row.id }).update({
+        capabilityStatus: opts.capabilityStatus,
+        suspensionReason: opts.suspensionReason,
+        lastInspectionAt: opts.lastInspectionAt,
+        updatedAt: now,
+      });
+    }
+    return row;
+  }
+
+  const v1 = await ensureVehicle({
+    plateNo: 'AA-3-48210',
+    seatCapacity: 44,
+    permitExpiry: nextYear,
+    driverId: dawitDrv.id,
+    capabilityStatus: 'passed',
+    suspensionReason: null,
+    lastInspectionAt: new Date('2026-12-18T10:00:00.000Z'),
+  });
+  await ensureVehicle({
+    plateNo: 'OR-3-19044',
+    seatCapacity: 45,
+    permitExpiry: nextYear,
+    driverId: solomonDrv.id,
+    capabilityStatus: 'passed',
+    suspensionReason: null,
+    lastInspectionAt: new Date('2026-12-19T10:00:00.000Z'),
+  });
+  await ensureVehicle({
+    plateNo: 'OR-2-77412',
+    seatCapacity: 15,
+    permitExpiry: nextYear,
+    driverId: dawitDrv.id,
+    capabilityStatus: 'passed',
+    suspensionReason: null,
+    lastInspectionAt: new Date('2026-12-20T10:00:00.000Z'),
+  });
+  await ensureVehicle({
+    plateNo: 'AA-3-71904',
+    seatCapacity: 45,
+    permitExpiry: new Date('2027-05-20T00:00:00.000Z'),
+    driverId: solomonDrv.id,
+    capabilityStatus: 'pending',
+    suspensionReason: null,
+    lastInspectionAt: new Date('2026-11-30T10:00:00.000Z'),
+  });
+  const vSuspended = await ensureVehicle({
+    plateNo: 'OR-3-77218',
+    seatCapacity: 45,
+    permitExpiry: new Date('2027-01-12T00:00:00.000Z'),
+    driverId: yohannesDrv.id,
+    capabilityStatus: 'suspended',
+    suspensionReason: 'Rear tire wear — replacement required',
+    lastInspectionAt: new Date('2026-12-10T10:00:00.000Z'),
+  });
+  const vAdama = await ensureVehicle({
+    plateNo: 'OR-3-99001',
+    seatCapacity: 15,
+    permitExpiry: new Date('2027-02-28T00:00:00.000Z'),
+    driverId: bekeleDrv.id,
+    capabilityStatus: 'passed',
+    suspensionReason: null,
+    lastInspectionAt: new Date('2026-12-20T10:00:00.000Z'),
+  });
+
+  const fedId = fed.id;
+
+  // 10. Ensure key Routes + populate stops (0–8) on all routes
+  async function ensureRoute(originId: string, destId: string, fare: string, distKm: number, stops: number) {
+    let row = await db.orm.public.Route.where({
+      originStationId: originId,
+      destinationStationId: destId,
+    }).first();
+    if (!row) {
+      row = await db.orm.public.Route.create({
+        originStationId: originId,
+        destinationStationId: destId,
+        officialFare: fare,
+        distanceKm: distKm,
+        stops,
+        isActive: true,
+        updatedByFederalId: fedId,
+        updatedAt: now,
+      });
+    } else if (row.stops === 0) {
+      await db.orm.public.Route.where({ id: row.id }).update({
+        stops,
+        updatedAt: now,
+      });
+    }
+    return row;
+  }
+
+  const rMeskelHawassa = await ensureRoute(meskel.id, hawassa.id, '650', 275, 4);
+  await ensureRoute(meskel.id, bahirDar.id, '1200', 565, 6);
+  await ensureRoute(meskel.id, adama.id, '220', 99, 2);
+  const rAdamaShashemene = await ensureRoute(adama.id, shashemene.id, '320', 155, 3);
+  await ensureRoute(mercato.id, hawassa.id, '650', 275, 4);
+
+  // Backfill stops on remaining routes
+  const allRoutes = await db.orm.public.Route.all();
+  for (const rt of allRoutes) {
+    if (rt.stops === 0) {
+      const estStops = Math.max(1, Math.min(8, Math.round((rt.distanceKm ?? 150) / 90)));
+      await db.orm.public.Route.where({ id: rt.id }).update({ stops: estStops, updatedAt: now });
+    }
+  }
+
+  // 11. Backfill Trip.boardingAt & arrivedAt for trips with Approval rows
+  const approvals = await db.orm.public.Approval.all();
+  for (const ap of approvals) {
+    const trip = await db.orm.public.Trip.where({ id: ap.tripId }).first();
+    if (!trip) continue;
+    if (!trip.boardingAt) {
+      const boardingAt = new Date(ap.decidedAt.getTime() - 25 * 60_000);
+      const arrivedAt =
+        trip.status === 'Arrived' ? new Date(trip.plannedDeparture.getTime() + 4 * 60 * 60_000) : null;
+      await db.orm.public.Trip.where({ id: trip.id }).update({
+        boardingAt,
+        arrivedAt,
+        updatedAt: now,
+      });
+    }
+  }
+
+  // 12. Ensure Flagged Trips + TripFlag entries exist
+  const existingFlags = await db.orm.public.TripFlag.all();
+  if (existingFlags.length === 0) {
+    const flaggedExpiredTrip = await db.orm.public.Trip.create({
+      routeId: rMeskelHawassa.id,
+      stationId: mercato.id,
+      driverId: yohannesDrv.id,
+      vehicleId: vSuspended.id,
+      plannedDeparture: new Date(now.getTime() - 3 * 60 * 60_000),
+      boardingAt: new Date(now.getTime() - 3.5 * 60 * 60_000),
+      status: 'Rejected',
+      isFlagged: true,
+      delayOrCancelNote: 'Driver license expired on Dec 01, 2026 — Departure blocked',
+      updatedAt: now,
+    });
+    await db.orm.public.TripFlag.create({
+      tripId: flaggedExpiredTrip.id,
+      flagType: 'MissingData',
+      status: 'open',
+      reasonCode: 'operator_missed',
+      correctionNote: 'Awaiting renewed PSV license verification.',
+      updatedAt: now,
+    });
+
+    const unapprovedTrip = await db.orm.public.Trip.create({
+      routeId: rAdamaShashemene.id,
+      stationId: adama.id,
+      driverId: bekeleDrv.id,
+      vehicleId: vAdama.id,
+      plannedDeparture: new Date(now.getTime() - 5 * 60 * 60_000),
+      boardingAt: new Date(now.getTime() - 5.4 * 60 * 60_000),
+      actualDeparture: new Date(now.getTime() - 4.9 * 60 * 60_000),
+      status: 'Departed',
+      isFlagged: true,
+      delayOrCancelNote: 'Departed without operator APR slip',
+      updatedAt: now,
+    });
+    await db.orm.public.TripFlag.create({
+      tripId: unapprovedTrip.id,
+      flagType: 'UnapprovedDeparture',
+      status: 'open',
+      reasonCode: 'unauthorized',
+      updatedAt: now,
+    });
+
+    const resolvedFlagTrip = await db.orm.public.Trip.create({
+      routeId: rMeskelHawassa.id,
+      stationId: mercato.id,
+      driverId: dawitDrv.id,
+      vehicleId: v1.id,
+      plannedDeparture: new Date(now.getTime() - 24 * 60 * 60_000),
+      boardingAt: new Date(now.getTime() - 24.5 * 60 * 60_000),
+      actualDeparture: new Date(now.getTime() - 23.9 * 60 * 60_000),
+      arrivedAt: new Date(now.getTime() - 19 * 60 * 60_000),
+      status: 'Arrived',
+      isFlagged: false,
+      delayOrCancelNote: 'Sync delay resolved after manual APR verification',
+      updatedAt: now,
+    });
+    await db.orm.public.TripFlag.create({
+      tripId: resolvedFlagTrip.id,
+      flagType: 'UnapprovedDeparture',
+      status: 'resolved',
+      reasonCode: 'sync_delay',
+      correctionNote: 'Offline network sync delayed operator approval upload.',
+      reviewNote: 'Verified paper APR slip matched station register.',
+      reviewedById: mekdesSm.id,
+      reviewedByRole: 'STATION_MANAGER',
+      reviewedAt: new Date(now.getTime() - 22 * 60 * 60_000),
+      updatedAt: now,
+    });
+  }
+
+  // 13. Print final counts
+  const counts = {
+    regions: (await db.orm.public.Region.all()).length,
+    stations: (await db.orm.public.Station.all()).length,
+    routes: (await db.orm.public.Route.all()).length,
+    developers: (await db.orm.public.Developer.all()).length,
+    federalManagers: (await db.orm.public.FederalManager.all()).length,
+    regionalManagers: (await db.orm.public.RegionalManager.all()).length,
+    stationManagers: (await db.orm.public.StationManager.all()).length,
+    stationOperators: (await db.orm.public.StationOperator.all()).length,
+    drivers: (await db.orm.public.Driver.all()).length,
+    vehicles: (await db.orm.public.Vehicle.all()).length,
+    passengers: (await db.orm.public.Passenger.all()).length,
+    trips: (await db.orm.public.Trip.all()).length,
+    tripFlags: (await db.orm.public.TripFlag.all()).length,
+    tripRequests: (await db.orm.public.TripRequest.all()).length,
+    reservations: (await db.orm.public.Reservation.all()).length,
+    payments: (await db.orm.public.Payment.all()).length,
+    approvals: (await db.orm.public.Approval.all()).length,
+    settlements: (await db.orm.public.DriverSettlement.all()).length,
+    auditLogs: (await db.orm.public.AuditLog.all()).length,
+  };
+  console.log('Unified seed completed cleanly:');
+  console.table(counts);
+}
+
+run()
+  .catch((err) => {
+    console.error('Unified seed failed:', err);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await db.close();
+  });
