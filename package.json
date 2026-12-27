@@ -11,6 +11,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
+    "seed:unified": "tsx src/scripts/seed.unified.ts",
     "seed:driver": "tsx src/scripts/seed.driver.ts",
     "contract:emit": "prisma contract emit"
   },

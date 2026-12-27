@@ -1,5 +1,11 @@
 import bcrypt from 'bcryptjs';
 import { db } from '../config/db.js';
+import {
+  addDaysToEthiopianDate,
+  ethiopianDateHourToInstant,
+  getEthiopianDate,
+  getEthiopianDayBounds,
+} from '../utils/ethiopianTime.js';
 
 const REGIONS = [
   { code: 'AA', name: 'Addis Ababa' },
@@ -38,6 +44,24 @@ const PASSENGERS = [
   { name: 'Zelalem Mengistu', phone: '+251911100013', lang: 'AM' as const },
   { name: 'Bethlehem Girma', phone: '+251911100014', lang: 'EN' as const },
   { name: 'Obsa Kebede', phone: '+251911100015', lang: 'AO' as const },
+];
+
+// Driver app demo: 14 passengers who paid digitally, in seat order. Seat 15 is a walk-in.
+const FULL_MINIBUS_PASSENGERS = [
+  { phone: '+251911100002', channel: 'Mobile' as const },
+  { phone: '+251911100003', channel: 'Web' as const },
+  { phone: '+251911100004', channel: 'Mobile' as const },
+  { phone: '+251911100005', channel: 'USSD' as const },
+  { phone: '+251911100006', channel: 'Mobile' as const },
+  { phone: '+251911100007', channel: 'Web' as const },
+  { phone: '+251911100008', channel: 'Mobile' as const },
+  { phone: '+251911100009', channel: 'USSD' as const },
+  { phone: '+251911100010', channel: 'Mobile' as const },
+  { phone: '+251911100011', channel: 'Web' as const },
+  { phone: '+251911100012', channel: 'Mobile' as const },
+  { phone: '+251911100013', channel: 'USSD' as const },
+  { phone: '+251911100014', channel: 'Mobile' as const },
+  { phone: '+251911100015', channel: 'Web' as const },
 ];
 
 async function run() {
@@ -453,7 +477,14 @@ async function run() {
   await ensureRoute(meskel.id, bahirDar.id, '1200', 565, 6);
   await ensureRoute(meskel.id, adama.id, '220', 99, 2);
   const rAdamaShashemene = await ensureRoute(adama.id, shashemene.id, '320', 155, 3);
-  await ensureRoute(mercato.id, hawassa.id, '650', 275, 4);
+
+  // Driver app corridors: both directions, so a driver can also plan the return trip
+  const rMercatoHawassa = await ensureRoute(mercato.id, hawassa.id, '650', 275, 4);
+  const rHawassaMercato = await ensureRoute(hawassa.id, mercato.id, '650', 275, 4);
+  const rMercatoAdama = await ensureRoute(mercato.id, adama.id, '220', 99, 2);
+  const rAdamaMercato = await ensureRoute(adama.id, mercato.id, '220', 99, 2);
+  const rMercatoBahirDar = await ensureRoute(mercato.id, bahirDar.id, '980', 560, 6);
+  const rBahirDarMercato = await ensureRoute(bahirDar.id, mercato.id, '980', 560, 6);
 
   // Backfill stops on remaining routes
   const allRoutes = await db.orm.public.Route.all();
@@ -554,7 +585,143 @@ async function run() {
     });
   }
 
-  // 13. Print final counts
+  // 13. Driver app demo: Fita's account, a full minibus tomorrow, and waiting passengers
+  const fitaDrv = await ensureDriver({
+    name: 'Fita Alemayehu',
+    phone: '+251911482910',
+    nationalId: 'NID-8842-1903',
+    licenseNo: 'PSV-ETH-A-49201',
+    licenseExpiry: nextYear,
+    isActive: true,
+  });
+  const fitaMinibus = await ensureVehicle({
+    plateNo: 'ET-3-B4821',
+    seatCapacity: 15,
+    permitExpiry: nextYear,
+    driverId: fitaDrv.id,
+    capabilityStatus: 'passed',
+    suspensionReason: null,
+    lastInspectionAt: now,
+  });
+
+  const today = getEthiopianDate(now);
+  const tomorrow = addDaysToEthiopianDate(today, 1);
+  const fullDeparture = ethiopianDateHourToInstant(tomorrow, 8);
+  const fullToken = tomorrow.slice(2).replaceAll('-', '');
+  const fitaTrips = await db.orm.public.Trip.where({ driverId: fitaDrv.id }).all();
+  const minibusBusy = fitaTrips.some(
+    (t) =>
+      !['Cancelled', 'Rejected'].includes(t.status) &&
+      Math.abs(t.plannedDeparture.getTime() - fullDeparture.getTime()) < 12 * 60 * 60_000,
+  );
+  const seatedPassengers = await Promise.all(
+    FULL_MINIBUS_PASSENGERS.map(async (p) => {
+      const row = await db.orm.public.Passenger.where({ phone: p.phone }).first();
+      if (!row) throw new Error(`Seed passenger ${p.phone} is missing`);
+      return { id: row.id, channel: p.channel };
+    }),
+  );
+
+  if (!minibusBusy) {
+    // One transaction, so an interrupted run never leaves a half-filled minibus
+    await db.transaction(async (tx) => {
+      const trip = await tx.orm.public.Trip.create({
+        routeId: rMercatoHawassa.id,
+        stationId: mercato.id,
+        driverId: fitaDrv.id,
+        vehicleId: fitaMinibus.id,
+        plannedDeparture: fullDeparture,
+        status: 'Approved',
+        isFlagged: false,
+        updatedAt: now,
+      });
+      await tx.orm.public.Approval.create({
+        tripId: trip.id,
+        operatorId: abebeOp.id,
+        approvalCode: `APR-FULL-${fullToken}`,
+        capabilityPassed: true,
+        decision: 'Approved',
+        decidedAt: now,
+      });
+      for (const [index, passenger] of seatedPassengers.entries()) {
+        const seat = String(index + 1).padStart(2, '0');
+        const reservation = await tx.orm.public.Reservation.create({
+          tripId: trip.id,
+          passengerId: passenger.id,
+          seatNo: index + 1,
+          bookingCode: `FULL-${fullToken}-${seat}`,
+          channel: passenger.channel,
+          status: 'Confirmed',
+          updatedAt: now,
+        });
+        await tx.orm.public.Payment.create({
+          reservationId: reservation.id,
+          amount: '650.00',
+          method: 'MobileMoney',
+          status: 'Paid',
+          txRef: `FULL-TX-${fullToken}-${seat}`,
+          updatedAt: now,
+        });
+      }
+      const walkIn = await tx.orm.public.Reservation.create({
+        tripId: trip.id,
+        walkInName: 'Sara Negash',
+        seatNo: 15,
+        bookingCode: `FULL-${fullToken}-15`,
+        channel: 'WalkIn',
+        status: 'Confirmed',
+        updatedAt: now,
+      });
+      await tx.orm.public.Payment.create({
+        reservationId: walkIn.id,
+        amount: '650.00',
+        method: 'OperatorCash',
+        status: 'Paid',
+        collectedByOperatorId: abebeOp.id,
+        updatedAt: now,
+      });
+      await tx.orm.public.DriverSettlement.create({
+        tripId: trip.id,
+        driverId: fitaDrv.id,
+        operatorId: abebeOp.id,
+        amount: '9750.00',
+        settledAt: now,
+      });
+    });
+  }
+
+  // Waiting passengers per day; a route that already has requests that day is left alone
+  const waiting = [
+    { route: rMercatoHawassa, date: today, hour: 15, seats: 7 },
+    { route: rMercatoHawassa, date: today, hour: 17, seats: 11 },
+    { route: rHawassaMercato, date: today, hour: 16, seats: 9 },
+    { route: rMercatoAdama, date: today, hour: 15, seats: 6 },
+    { route: rAdamaMercato, date: today, hour: 17, seats: 4 },
+    { route: rMercatoBahirDar, date: today, hour: 16, seats: 5 },
+    { route: rMercatoHawassa, date: tomorrow, hour: 8, seats: 14 },
+    { route: rHawassaMercato, date: tomorrow, hour: 14, seats: 12 },
+    { route: rMercatoAdama, date: tomorrow, hour: 9, seats: 8 },
+    { route: rAdamaMercato, date: tomorrow, hour: 16, seats: 7 },
+    { route: rBahirDarMercato, date: tomorrow, hour: 7, seats: 6 },
+  ];
+  const requestsBefore = await db.orm.public.TripRequest.all();
+  for (const [index, w] of waiting.entries()) {
+    const day = getEthiopianDayBounds(w.date);
+    const alreadyWaiting = requestsBefore.some(
+      (r) => r.routeId === w.route.id && r.requestedDate >= day.start && r.requestedDate < day.end,
+    );
+    const passenger = seatedPassengers[index % seatedPassengers.length];
+    if (alreadyWaiting || !passenger) continue;
+    await db.orm.public.TripRequest.create({
+      passengerId: passenger.id,
+      routeId: w.route.id,
+      requestedDate: ethiopianDateHourToInstant(w.date, w.hour),
+      seatsRequested: w.seats,
+      channel: 'Mobile',
+    });
+  }
+
+  // 14. Print final counts
   const counts = {
     regions: (await db.orm.public.Region.all()).length,
     stations: (await db.orm.public.Station.all()).length,
