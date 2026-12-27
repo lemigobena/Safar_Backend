@@ -32,6 +32,8 @@ export interface TripSettlementLedger {
   cashHandoverEtb: number;
   settledTotalEtb: number;
   outstandingEtb: number;
+  /** Whether the station approved the trip; the money is sent after that. */
+  isApproved: boolean;
   settlementStatus: 'SETTLED' | 'PARTIAL' | 'PENDING';
   settlement: {
     id: string;
@@ -62,6 +64,7 @@ function buildTripSettlementLedger(trip: {
   } | null;
   station: { name: string } | null;
   vehicle: { plateNo: string } | null;
+  approval: { decision: string } | null;
   reservations: Array<{
     status: string;
     payment: {
@@ -167,6 +170,7 @@ function buildTripSettlementLedger(trip: {
     cashHandoverEtb: fromCents(cashHandoverCents),
     settledTotalEtb: fromCents(settledTotalCents),
     outstandingEtb: fromCents(outstandingCents),
+    isApproved: trip.approval?.decision === 'Approved',
     settlementStatus,
     settlement: latestSettlement
       ? {
@@ -190,6 +194,7 @@ export async function getDriverSettlements(driverId: string) {
     .include('route', (r) => r.include('originStation').include('destinationStation'))
     .include('station')
     .include('vehicle')
+    .include('approval')
     .include('reservations', (res) =>
       res.where({ status: 'Confirmed' }).include('payment'),
     )
@@ -244,6 +249,7 @@ export async function getDriverTripSettlement(driverId: string, tripId: string) 
     .include('route', (r) => r.include('originStation').include('destinationStation'))
     .include('station')
     .include('vehicle')
+    .include('approval')
     .include('reservations', (res) =>
       res.where({ status: 'Confirmed' }).include('payment'),
     )

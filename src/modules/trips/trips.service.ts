@@ -717,6 +717,8 @@ export interface ManifestPassengerItem {
   bookingCode: string;
   channel: 'Web' | 'Mobile' | 'USSD' | 'WalkIn';
   status: 'Confirmed' | 'Locked';
+  /** How a completed payment was made; null while nothing is paid. */
+  paidWith: 'Digital' | 'Cash' | null;
   lockedUntil: string | null;
 }
 
@@ -728,7 +730,7 @@ export async function getDriverTripManifest(driverId: string, tripId: string) {
     .include('station')
     .include('vehicle')
     .include('approval')
-    .include('reservations', (res) => res.include('passenger'))
+    .include('reservations', (res) => res.include('passenger').include('payment'))
     .first();
 
   if (!trip) {
@@ -776,6 +778,12 @@ export async function getDriverTripManifest(driverId: string, tripId: string) {
       bookingCode: res.bookingCode,
       channel: res.channel,
       status: isConfirmed ? 'Confirmed' : 'Locked',
+      paidWith:
+        res.payment?.status !== 'Paid'
+          ? null
+          : res.payment.method === 'OperatorCash'
+            ? 'Cash'
+            : 'Digital',
       lockedUntil: isValidLock && res.lockedUntil ? res.lockedUntil.toISOString() : null,
     });
   }

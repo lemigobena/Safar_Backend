@@ -503,6 +503,16 @@ describe('Driver settlement figures', () => {
       amounts: [{ amount: '650.00', method: 'MobileMoney', code: 'PE-1' }],
     });
 
+    // The station approved only trip A.
+    await db.orm.public.Approval.create({
+      tripId: tripPending.id,
+      operatorId: fx.operator.id,
+      approvalCode: 'APR-SETTLE-A',
+      capabilityPassed: true,
+      decision: 'Approved',
+      decidedAt: now,
+    });
+
     const listRes = await getJson<{
       success: boolean;
       data: {
@@ -522,6 +532,7 @@ describe('Driver settlement figures', () => {
           settlementStatus: string;
           settlement: { id: string; settledAmountEtb: number; verifiedByOperatorName: string | null } | null;
           payments: Array<{ id: string; amountEtb: number; paidAt: string }>;
+          isApproved: boolean;
         }>;
       };
     }>('/api/drivers/settlements', fx.token);
@@ -543,11 +554,13 @@ describe('Driver settlement figures', () => {
     assert.equal(pendingRow.settledTotalEtb, 0);
     assert.equal(pendingRow.outstandingEtb, 300.3);
     assert.equal(pendingRow.settlement, null);
+    assert.equal(pendingRow.isApproved, true);
 
     const partialRow = byTripId.get(tripPartial.id);
     assert.ok(partialRow);
     assert.equal(partialRow.settlementStatus, 'PARTIAL');
     assert.equal(partialRow.settledTotalEtb, 150.25);
+    assert.equal(partialRow.isApproved, false);
     assert.equal(partialRow.outstandingEtb, 300.3);
     assert.equal(partialRow.settlement?.id, partialSettlement.id);
     assert.equal(partialRow.settlement?.settledAmountEtb, 150.25);

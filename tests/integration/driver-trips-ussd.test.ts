@@ -165,6 +165,13 @@ describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD
     assert.equal(manifestRes.body.data.trip.confirmedSeats, 2);
     assert.equal(manifestRes.body.data.manifest.length, 2);
 
+    assert.deepEqual(
+      manifestRes.body.data.manifest.map((item) => [item['channel'], item['paidWith']]),
+      [
+        ['Mobile', 'Digital'],
+        ['WalkIn', 'Cash'],
+      ],
+    );
     for (const item of manifestRes.body.data.manifest) {
       assert.equal('phone' in item, false);
       assert.equal('txRef' in item, false);
