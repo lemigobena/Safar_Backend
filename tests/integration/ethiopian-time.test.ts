@@ -191,12 +191,12 @@ describe('Ethiopian Time (EAT / UTC+3) Integration', () => {
   });
 
   it('filters driver trips by Ethiopian calendar date while keeping ISO 8601 UTC responses', async () => {
-    const tripDate = '2030-12-27';
-    const dayBefore = '2030-12-26';
+    const tripDate = addDaysToEthiopianDate(getEthiopianDate(new Date()), 30);
+    const dayBefore = addDaysToEthiopianDate(tripDate, -1);
     const plannedDep = ethiopianDateHourToInstant(tripDate, 1, 30);
 
     // Licence and permit must be valid on the day of the trip.
-    const validUntil = new Date('2031-06-01T00:00:00.000Z');
+    const validUntil = new Date(plannedDep.getTime() + 180 * 24 * 60 * 60_000);
     await db.orm.public.Driver.where({ id: fx.driverId }).update({
       licenseExpiry: validUntil,
       updatedAt: new Date(),

@@ -5,6 +5,12 @@ import { createApp } from '../src/app.js';
 import { expireSeatLocks } from '../src/jobs/seatLock.job.js';
 import { resetStoreForTests, store } from '../src/store/memoryStore.js';
 import { signAuthToken } from '../src/utils/jwt.js';
+import {
+  cleanupDriverTestFixtures,
+  closeTestServer,
+  createDriverTestFixtures,
+  type DriverTestFixtures,
+} from './integration/helpers/driverTestContext.js';
 
 process.env['NODE_ENV'] = 'test';
 
@@ -19,12 +25,8 @@ const operatorToken = signAuthToken({
   stationId: 'stn-mercato-01',
 });
 
-const driverToken = signAuthToken({
-  sub: 'drv-1',
-  role: 'DRIVER',
-  name: 'Dawit Kebede',
-  email: 'dawit@safar.gov.et',
-});
+let fixtures: DriverTestFixtures;
+let driverToken = '';
 
 async function apiRequest(
   path: string,
@@ -45,6 +47,14 @@ async function apiRequest(
 }
 
 before(async () => {
+  // Drivers are looked up on every request, so the token needs a real account.
+  fixtures = await createDriverTestFixtures();
+  driverToken = signAuthToken({
+    sub: fixtures.driverId,
+    role: 'DRIVER',
+    name: 'Dawit Kebede',
+    email: 'dawit@safar.gov.et',
+  });
   const app = createApp();
   server = app.listen(0);
   await new Promise<void>((resolve) => server.once('listening', resolve));
@@ -54,7 +64,9 @@ before(async () => {
   }
 });
 
-after(() => {
+after(async () => {
+  await cleanupDriverTestFixtures(fixtures);
+  await closeTestServer(fixtures.server);
   server.close();
 });
 

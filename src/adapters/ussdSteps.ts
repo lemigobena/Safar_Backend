@@ -1,3 +1,4 @@
+import { MAX_ADVANCE_DAYS } from '../utils/advanceWindow.js';
 import { addDaysToEthiopianDate, isValidEthiopianDate } from '../utils/ethiopianTime.js';
 
 const CALENDAR_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -5,7 +6,6 @@ const PLAIN_POSITIVE_INT_REGEX = /^[1-9]\d*$/;
 const CLOCK_REGEX = /^\d{3,4}$/;
 const DAY_MONTH_REGEX = /^\d{4}$/;
 const MAX_WRONG_ATTEMPTS = 3;
-const MAX_ADVANCE_DAYS = 60;
 const MS_PER_DAY = 86_400_000;
 
 export class UssdPrompt extends Error {

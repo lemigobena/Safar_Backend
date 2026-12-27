@@ -7,7 +7,12 @@ import bcrypt from 'bcryptjs';
 import { db } from '../../src/config/db.js';
 import { env } from '../../src/config/env.js';
 import { resetLoginRateLimit } from '../../src/middlewares/rateLimit.middleware.js';
-import { formatEthiopianDateTime } from '../../src/utils/ethiopianTime.js';
+import {
+  addDaysToEthiopianDate,
+  ethiopianDateHourToInstant,
+  formatEthiopianDateTime,
+  getEthiopianDate,
+} from '../../src/utils/ethiopianTime.js';
 import { signAccessToken } from '../../src/utils/jwt.js';
 import { calculateTripDurationMs } from '../../src/utils/tripDuration.js';
 import {
@@ -361,6 +366,46 @@ describe('Round-trip announcement & corridor demand duration integration', () =>
       (await db.orm.public.Trip.where({ driverId: fx.driverId }).all()).length,
       2,
     );
+  });
+
+  it('accepts departures up to 60 days ahead and refuses later ones without saving', async () => {
+    assert.ok(fx);
+    const current = fx;
+    const token = makeDriverToken(current.driverId, current.driverPhone, `Fita-${current.tag}`);
+    const today = getEthiopianDate(new Date());
+    const at = (days: number, hour: number) =>
+      ethiopianDateHourToInstant(addDaysToEthiopianDate(today, days), hour).toISOString();
+    const announce = (path: string, departures: Record<string, string>) =>
+      apiRequest<unknown>(current.baseUrl, 'POST', path, {
+        token,
+        body: { routeId: current.outboundRouteId, vehicleId: current.vehicleId, ...departures },
+      });
+    const savedTrips = async () =>
+      (await db.orm.public.Trip.where({ driverId: current.driverId }).all()).length;
+
+    for (const res of [
+      await announce('/api/trips', { plannedDeparture: at(61, 0) }),
+      await announce('/api/trips/round-trip', {
+        plannedDeparture: at(61, 0),
+        returnDeparture: at(61, 20),
+      }),
+      await announce('/api/trips/round-trip', {
+        plannedDeparture: at(1, 8),
+        returnDeparture: at(62, 0),
+      }),
+    ]) {
+      assert.equal(res.status, 400);
+      assert.equal(res.body.error?.code, 'INVALID_DEPARTURE_TIME');
+    }
+    assert.equal(await savedTrips(), 0);
+
+    assert.equal((await announce('/api/trips', { plannedDeparture: at(60, 23) })).status, 201);
+    const pair = await announce('/api/trips/round-trip', {
+      plannedDeparture: at(1, 8),
+      returnDeparture: at(61, 23),
+    });
+    assert.equal(pair.status, 201);
+    assert.equal(await savedTrips(), 3);
   });
 
   it('accepts a next-day return departure', async () => {

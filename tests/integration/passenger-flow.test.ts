@@ -723,9 +723,13 @@ describe('API-160 Integration Tests', () => {
 
   it('supports *842# USSD trip search, booking, check, cancel, and EN/AM/AO SMS formatting', async () => {
     clearRecentSimulatedSms();
+    const ussdGatewayHeaders = {
+      'x-ussd-gateway-secret': process.env['USSD_GATEWAY_SECRET'] ?? '',
+    };
 
     const step0 = await api('/api/ussd', {
       method: 'POST',
+      headers: ussdGatewayHeaders,
       body: { sessionId: 'S-1', phoneNumber: createdIds.ussdPhone, text: '' },
     });
     assert.equal(step0.status, 200);
@@ -733,22 +737,25 @@ describe('API-160 Integration Tests', () => {
 
     const step1 = await api('/api/ussd', {
       method: 'POST',
+      headers: ussdGatewayHeaders,
       body: { sessionId: 'S-1', phoneNumber: createdIds.ussdPhone, text: '1' },
     });
     assert.equal(step1.body.data.type, 'CON');
 
     const routesMenu = await api('/api/ussd', {
       method: 'POST',
+      headers: ussdGatewayHeaders,
       body: { sessionId: 'S-1', phoneNumber: createdIds.ussdPhone, text: '1*1' },
     });
     assert.equal(routesMenu.body.data.type, 'CON');
-    const routeLines = (routesMenu.body.data.message as string).split('\n').slice(1);
+    const routeLines = (routesMenu.body.data.response as string).split('\n').slice(1);
     const routeIdx = routeLines.findIndex((line) => line.includes(`AddisTest-${tag}`));
     assert.ok(routeIdx >= 0, 'Expected test route in *842# USSD menu');
     const routeChoice = routeIdx + 1;
 
     const bookRes = await api('/api/ussd', {
       method: 'POST',
+      headers: ussdGatewayHeaders,
       body: {
         sessionId: 'S-1',
         phoneNumber: createdIds.ussdPhone,
@@ -762,6 +769,7 @@ describe('API-160 Integration Tests', () => {
 
     const checkRes = await api('/api/ussd', {
       method: 'POST',
+      headers: ussdGatewayHeaders,
       body: {
         sessionId: 'S-2',
         phoneNumber: createdIds.ussdPhone,
@@ -769,10 +777,11 @@ describe('API-160 Integration Tests', () => {
       },
     });
     assert.equal(checkRes.body.data.type, 'END');
-    assert.match(checkRes.body.data.message, /Locked/);
+    assert.match(checkRes.body.data.response, /Locked/);
 
     const cancelRes = await api('/api/ussd', {
       method: 'POST',
+      headers: ussdGatewayHeaders,
       body: {
         sessionId: 'S-3',
         phoneNumber: createdIds.ussdPhone,
@@ -780,7 +789,7 @@ describe('API-160 Integration Tests', () => {
       },
     });
     assert.equal(cancelRes.body.data.type, 'END');
-    assert.match(cancelRes.body.data.message, /released/i);
+    assert.match(cancelRes.body.data.response, /released/i);
 
     for (const lang of ['EN', 'AM', 'AO'] as const) {
       const sms = formatTicketReceiptSms({

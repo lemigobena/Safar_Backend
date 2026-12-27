@@ -3,6 +3,7 @@ import { sendSmsOrRetry } from '../../adapters/smsRetry.js';
 import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import type { Models } from '../../generated/prisma/contract.d.js';
+import { isBeyondAdvanceWindow, MAX_ADVANCE_DAYS } from '../../utils/advanceWindow.js';
 import { formatEthiopianDateTime, getEthiopianDayBounds } from '../../utils/ethiopianTime.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
 import { calculateTripDurationMs } from '../../utils/tripDuration.js';
@@ -293,6 +294,16 @@ interface StationSummary {
   name: string;
 }
 
+function assertWithinAdvanceWindow(departure: Date, from: Date): void {
+  if (isBeyondAdvanceWindow(departure, from)) {
+    throw Errors.badRequest(
+      'INVALID_DEPARTURE_TIME',
+      `Departure cannot be more than ${MAX_ADVANCE_DAYS} days ahead`,
+      { maxAdvanceDays: MAX_ADVANCE_DAYS },
+    );
+  }
+}
+
 async function validateAnnounceTripBase(
   driverId: string,
   input: AnnounceTripInput,
@@ -306,6 +317,7 @@ async function validateAnnounceTripBase(
       'Planned departure time must be in the future',
     );
   }
+  assertWithinAdvanceWindow(depDate, now);
 
   const driver = await db.orm.public.Driver.where({ id: driverId }).first();
   if (!driver) {
@@ -623,6 +635,7 @@ export async function announceDriverRoundTrip(driverId: string, input: AnnounceR
       },
     );
   }
+  assertWithinAdvanceWindow(returnDepDate, goingDepDate);
 
   assertDriverLicenseValidAt(driver.licenseExpiry, returnDepDate, now);
   assertVehiclePermitValidAt(vehicle.permitExpiry, returnDepDate, now);

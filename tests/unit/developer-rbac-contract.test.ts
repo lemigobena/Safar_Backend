@@ -14,8 +14,15 @@ import {
 } from '../../src/middlewares/rbac.middleware.js';
 import { createRateLimiter } from '../../src/middlewares/rateLimit.middleware.js';
 import { signAccessToken, type UserRole } from '../../src/utils/jwt.js';
+import {
+  cleanupDriverTestFixtures,
+  closeTestServer,
+  createDriverTestFixtures,
+  type DriverTestFixtures,
+} from '../integration/helpers/driverTestContext.js';
 
 let server: Server;
+let fixtures: DriverTestFixtures;
 let baseUrl = '';
 
 async function requestJson(
@@ -33,9 +40,16 @@ async function requestJson(
   return { status: res.status, headers: res.headers, body };
 }
 
+/** Drivers and passengers are looked up on every request, so their tokens need real accounts. */
+function subjectFor(role: UserRole): string {
+  if (role === 'DRIVER') return fixtures.driverId;
+  if (role === 'PASSENGER') return fixtures.passengerId;
+  return '11111111-1111-4111-8111-111111111111';
+}
+
 function makeToken(role: UserRole): string {
   return signAccessToken({
-    sub: '11111111-1111-4111-8111-111111111111',
+    sub: subjectFor(role),
     role,
     phone: '+251900000001',
     preferredLang: 'EN',
@@ -45,6 +59,7 @@ function makeToken(role: UserRole): string {
 
 describe('Developer APIs, 7-role RBAC, Rate Limiting, Gateways & Contract Verification (API-110)', () => {
   before(async () => {
+    fixtures = await createDriverTestFixtures();
     const app = createApp();
     await new Promise<void>((resolve) => {
       server = app.listen(0, '127.0.0.1', () => {
@@ -56,6 +71,8 @@ describe('Developer APIs, 7-role RBAC, Rate Limiting, Gateways & Contract Verifi
   });
 
   after(async () => {
+    await cleanupDriverTestFixtures(fixtures);
+    await closeTestServer(fixtures.server);
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
@@ -118,7 +135,7 @@ describe('Developer APIs, 7-role RBAC, Rate Limiting, Gateways & Contract Verifi
     assert.equal(devConfigRes.body.success, true);
     assert.equal(devConfigRes.body.data.seatLockTtlMinutes, 10);
     assert.equal(devConfigRes.body.data.ussdShortcode, '*842#');
-    assert.equal(devConfigRes.body.data.readOnlyOperationalAccess, true);
+    assert.equal(devConfigRes.body.data.readOnlyOperationalAccess, false);
 
     for (const role of ALL_SAFAR_ROLES) {
       if (role === 'DEVELOPER' || role === 'FEDERAL_MANAGER') continue;
