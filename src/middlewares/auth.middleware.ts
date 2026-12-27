@@ -1,0 +1,146 @@
+import type { RequestHandler } from 'express';
+import { db } from '../config/db.js';
+import { verifyAccessToken } from '../utils/jwt.js';
+import type { AccessTokenPayload, LanguageCode, UserRole } from '../utils/jwt.js';
+import { Errors } from '../utils/response.js';
+
+export interface AuthenticatedUser {
+  id: string;
+  role: UserRole;
+  phone: string;
+  email?: string | undefined;
+  stationId?: string | undefined;
+  preferredLang: LanguageCode;
+  name: string;
+}
+
+declare global {
+  namespace Express {
+    interface Request {
+      user?: AuthenticatedUser;
+    }
+  }
+}
+
+function extractBearerToken(headerValue: string | undefined): string | null {
+  if (!headerValue) return null;
+  const parts = headerValue.trim().split(/\s+/);
+  if (parts.length !== 2 || parts[0]?.toLowerCase() !== 'bearer' || !parts[1]) {
+    return null;
+  }
+  return parts[1];
+}
+
+type AccountResolution =
+  | { status: 'ok'; user: AuthenticatedUser }
+  | { status: 'missing' }
+  | { status: 'disabled' };
+
+async function resolveAuthenticatedUser(claims: AccessTokenPayload): Promise<AccountResolution> {
+  if (claims.role === 'DRIVER') {
+    const driver = await db.orm.public.Driver.where({ id: claims.sub }).first();
+    if (!driver) return { status: 'missing' };
+    if (!driver.isActive) return { status: 'disabled' };
+    return {
+      status: 'ok',
+      user: {
+        id: driver.id,
+        role: 'DRIVER',
+        phone: driver.phone,
+        preferredLang: driver.preferredLang,
+        name: driver.name,
+      },
+    };
+  }
+
+  if (claims.role === 'PASSENGER') {
+    const passenger = await db.orm.public.Passenger.where({ id: claims.sub }).first();
+    if (!passenger) return { status: 'missing' };
+    if (!passenger.isActive) return { status: 'disabled' };
+    return {
+      status: 'ok',
+      user: {
+        id: passenger.id,
+        role: 'PASSENGER',
+        phone: passenger.phone,
+        preferredLang: passenger.preferredLang,
+        name: passenger.name,
+      },
+    };
+  }
+
+  return {
+    status: 'ok',
+    user: {
+      id: claims.sub,
+      role: claims.role,
+      phone: claims.phone ?? '',
+      ...(claims.email !== undefined ? { email: claims.email } : {}),
+      ...(claims.stationId !== undefined ? { stationId: claims.stationId } : {}),
+      preferredLang: claims.preferredLang ?? 'EN',
+      name: claims.name,
+    },
+  };
+}
+
+export const authenticate: RequestHandler = async (req, _res, next) => {
+  const token = extractBearerToken(req.headers.authorization);
+  if (!token) {
+    next(Errors.unauthorized('AUTH_TOKEN_MISSING', 'Missing or malformed Bearer token'));
+    return;
+  }
+
+  let claims: AccessTokenPayload;
+  try {
+    claims = verifyAccessToken(token);
+  } catch {
+    next(Errors.unauthorized('AUTH_TOKEN_INVALID', 'Invalid or expired authentication token'));
+    return;
+  }
+
+  try {
+    const resolved = await resolveAuthenticatedUser(claims);
+    if (resolved.status === 'missing') {
+      next(Errors.unauthorized('AUTH_TOKEN_INVALID', 'Invalid or expired authentication token'));
+      return;
+    }
+    if (resolved.status === 'disabled') {
+      next(Errors.unauthorized('ACCOUNT_DISABLED', 'This account has been deactivated'));
+      return;
+    }
+    req.user = resolved.user;
+    next();
+  } catch (err) {
+    next(err);
+  }
+};
+
+/** Alias used by Station Operator / Station Manager / Approvals / Reports modules. */
+export const requireAuth: RequestHandler = authenticate;
+
+export const optionalAuth: RequestHandler = async (req, _res, next) => {
+  const token = extractBearerToken(req.headers.authorization);
+  if (!token) {
+    next();
+    return;
+  }
+
+  let claims: AccessTokenPayload;
+  try {
+    claims = verifyAccessToken(token);
+  } catch {
+    // Optional auth ignores invalid tokens so public endpoints remain accessible.
+    next();
+    return;
+  }
+
+  try {
+    const resolved = await resolveAuthenticatedUser(claims);
+    if (resolved.status === 'ok') {
+      req.user = resolved.user;
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
+};
