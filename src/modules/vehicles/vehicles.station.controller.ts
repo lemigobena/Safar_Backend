@@ -11,7 +11,7 @@ export function listVehiclesHandler(req: Request, res: Response): void {
 
 export function updateVehicleCapabilityHandler(req: Request, res: Response): void {
   const stationId = req.user!.stationId!;
-  const actorId = req.user!.sub;
+  const actorId = req.user!.id;
   const actorRole = req.user!.role;
   const vehicleId = req.params['id'] as string;
   const data = updateVehicleCapability(

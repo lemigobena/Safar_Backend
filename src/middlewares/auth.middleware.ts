@@ -6,8 +6,6 @@ import { Errors } from '../utils/response.js';
 
 export interface AuthenticatedUser {
   id: string;
-  /** Alias of `id` for Station Operator / Station Manager modules. */
-  sub: string;
   role: UserRole;
   phone: string;
   email?: string | undefined;
@@ -47,7 +45,6 @@ async function resolveAuthenticatedUser(claims: AccessTokenPayload): Promise<Acc
       status: 'ok',
       user: {
         id: driver.id,
-        sub: driver.id,
         role: 'DRIVER',
         phone: driver.phone,
         preferredLang: driver.preferredLang,
@@ -64,7 +61,6 @@ async function resolveAuthenticatedUser(claims: AccessTokenPayload): Promise<Acc
       status: 'ok',
       user: {
         id: passenger.id,
-        sub: passenger.id,
         role: 'PASSENGER',
         phone: passenger.phone,
         preferredLang: passenger.preferredLang,
@@ -77,7 +73,6 @@ async function resolveAuthenticatedUser(claims: AccessTokenPayload): Promise<Acc
     status: 'ok',
     user: {
       id: claims.sub,
-      sub: claims.sub,
       role: claims.role,
       phone: claims.phone ?? '',
       ...(claims.email !== undefined ? { email: claims.email } : {}),

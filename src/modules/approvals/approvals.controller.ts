@@ -13,7 +13,7 @@ import {
 } from './approvals.service.js';
 
 export function createApprovalHandler(req: Request, res: Response): void {
-  const operatorId = req.user?.sub ?? 'op-mercato-01';
+  const operatorId = req.user?.id ?? 'op-mercato-01';
   const approval = decideApproval(req.body as CreateApprovalInput, operatorId);
   sendSuccess(res, approval, 201, `Departure ${approval.decision.toLowerCase()}`);
 }
@@ -31,7 +31,7 @@ export function listFlaggedHandler(req: Request, res: Response): void {
 
 export function correctFlagHandler(req: Request, res: Response): void {
   const stationId = req.user!.stationId!;
-  const actorId = req.user!.sub;
+  const actorId = req.user!.id;
   const actorName = req.user!.name;
   const tripId = req.params['id'] as string;
   const data = correctFlaggedDeparture(

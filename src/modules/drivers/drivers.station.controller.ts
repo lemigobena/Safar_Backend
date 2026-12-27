@@ -16,7 +16,7 @@ export function getDriverByNidHandler(req: Request, res: Response): void {
 }
 
 export function registerDriverHandler(req: Request, res: Response): void {
-  const operatorId = req.user?.sub ?? 'op-mercato-01';
+  const operatorId = req.user?.id ?? 'op-mercato-01';
   const driver = registerDriver(req.body as RegisterDriverInput, operatorId);
   sendSuccess(res, driver, 201, 'Driver and vehicle registered');
 }

@@ -27,14 +27,14 @@ export function listOperatorsHandler(req: Request, res: Response): void {
 
 export async function createOperatorHandler(req: Request, res: Response): Promise<void> {
   const stationId = req.user!.stationId!;
-  const actorId = req.user!.sub;
+  const actorId = req.user!.id;
   const data = await createStationOperator(req.body as CreateOperatorInput, stationId, actorId);
   sendSuccess(res, data, 201, 'Operator created successfully');
 }
 
 export function updateOperatorHandler(req: Request, res: Response): void {
   const stationId = req.user!.stationId!;
-  const actorId = req.user!.sub;
+  const actorId = req.user!.id;
   const operatorId = req.params['id'] as string;
   const data = updateStationOperator(operatorId, req.body as UpdateOperatorInput, stationId, actorId);
   sendSuccess(res, data, 200, 'Operator updated successfully');

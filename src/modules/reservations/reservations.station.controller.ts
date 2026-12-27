@@ -13,13 +13,13 @@ export function listTripReservationsHandler(req: Request, res: Response): void {
 }
 
 export function holdSeatsHandler(req: Request, res: Response): void {
-  const actorId = req.user?.sub ?? 'op-mercato-01';
+  const actorId = req.user?.id ?? 'op-mercato-01';
   const result = holdSeats(req.body as HoldSeatsInput, actorId);
   sendSuccess(res, result, 201, 'Seats locked for 10 minutes');
 }
 
 export function checkoutHandler(req: Request, res: Response): void {
-  const actorId = req.user?.sub ?? 'op-mercato-01';
+  const actorId = req.user?.id ?? 'op-mercato-01';
   const receipt = checkoutReservations(req.body as CheckoutReservationsInput, actorId);
   sendSuccess(res, receipt, 200, 'Cash payment recorded and ticket issued');
 }

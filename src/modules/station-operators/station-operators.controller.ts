@@ -18,7 +18,7 @@ export function listSettlementsHandler(_req: Request, res: Response): void {
 }
 
 export function createSettlementHandler(req: Request, res: Response): void {
-  const actorId = req.user?.sub ?? 'op-mercato-01';
+  const actorId = req.user?.id ?? 'op-mercato-01';
   const actorName = req.user?.name ?? 'Abebe Tadesse';
   const settlement = createDailySettlement(req.body as CreateSettlementInput, actorId, actorName);
   sendSuccess(res, settlement, 201, 'Trip settlement reconciled and logged');
