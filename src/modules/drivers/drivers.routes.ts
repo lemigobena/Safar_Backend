@@ -13,10 +13,37 @@ import {
   getDriverVehiclesHandler,
 } from './drivers.controller.js';
 import { demandQuerySchema } from './drivers.schema.js';
+import {
+  getDriverByNidHandler,
+  listDriversHandler,
+  registerDriverHandler,
+} from './drivers.station.controller.js';
+import { registerDriverSchema } from './drivers.station.schema.js';
 
 const router = Router();
 
-router.use(authenticate, requireRoles('DRIVER'));
+router.use(authenticate);
+
+// Station Operator / Manager / Governance routes
+router.get(
+  '/',
+  requireRoles('STATION_OPERATOR', 'STATION_MANAGER', 'REGIONAL_MANAGER', 'FEDERAL_MANAGER'),
+  listDriversHandler,
+);
+router.get(
+  '/nid/:nid',
+  requireRoles('STATION_OPERATOR', 'STATION_MANAGER'),
+  getDriverByNidHandler,
+);
+router.post(
+  '/',
+  requireRoles('STATION_OPERATOR'),
+  validate({ body: registerDriverSchema }),
+  registerDriverHandler,
+);
+
+// Driver self-service routes (PostgreSQL)
+router.use(requireRoles('DRIVER'));
 
 router.get('/me', getDriverMeHandler);
 router.get('/vehicles', getDriverVehiclesHandler);
@@ -31,4 +58,3 @@ router.get(
 );
 
 export default router;
-

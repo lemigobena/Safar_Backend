@@ -5,6 +5,7 @@ import type {
   ChangePinInput,
   DeveloperLoginInput,
   LoginInput,
+  PhoneLoginInput,
   UpdateLanguageInput,
 } from './auth.schema.js';
 import {
@@ -15,17 +16,23 @@ import {
   loginByRole,
   loginDeveloper,
   loginDriver,
+  loginStationOperator,
   updateAuthenticatedLanguage,
 } from './auth.service.js';
 
 export const loginHandler: RequestHandler = async (req, res) => {
   const input = (req.validated?.body ?? req.body) as LoginInput;
+  if ('identifier' in input) {
+    const result = await loginStationOperator(input);
+    sendSuccess(res, result, 200);
+    return;
+  }
   const result = await loginByRole(input);
   sendSuccess(res, result, 200);
 };
 
 export const driverLoginHandler: RequestHandler = async (req, res) => {
-  const input = (req.validated?.body ?? req.body) as LoginInput;
+  const input = (req.validated?.body ?? req.body) as PhoneLoginInput;
   const result = await loginDriver(input);
   sendSuccess(res, result, 200);
 };
@@ -67,6 +74,8 @@ export const meHandler: RequestHandler = async (req, res) => {
         id: req.user.id,
         name: req.user.name,
         phone: req.user.phone,
+        ...(req.user.email !== undefined ? { email: req.user.email } : {}),
+        ...(req.user.stationId !== undefined ? { stationId: req.user.stationId } : {}),
         preferredLang: req.user.preferredLang,
       },
     },

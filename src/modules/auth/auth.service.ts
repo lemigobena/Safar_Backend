@@ -3,12 +3,14 @@ import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import { signAccessToken } from '../../utils/jwt.js';
 import type { LanguageCode, UserRole } from '../../utils/jwt.js';
-import { Errors } from '../../utils/response.js';
+import { AppError, Errors } from '../../utils/response.js';
+import { store } from '../../store/memoryStore.js';
 import { logAudit } from '../audit/audit.service.js';
 import type {
   ChangePinInput,
   DeveloperLoginInput,
-  LoginInput,
+  PhoneLoginInput,
+  StationLoginInput,
   UpdateLanguageInput,
 } from './auth.schema.js';
 
@@ -263,7 +265,7 @@ async function verifyAccountWithLockout<T extends AuthAccountRecord>(params: {
   return account;
 }
 
-export async function loginDriver(input: LoginInput) {
+export async function loginDriver(input: PhoneLoginInput) {
   const driver = await db.orm.public.Driver.where({ phone: input.phone }).first();
 
   const verified = await verifyAccountWithLockout({
@@ -293,7 +295,7 @@ export async function loginDriver(input: LoginInput) {
   };
 }
 
-export async function loginPassenger(input: LoginInput) {
+export async function loginPassenger(input: PhoneLoginInput) {
   const passenger = await db.orm.public.Passenger.where({ phone: input.phone }).first();
 
   const verified = await verifyAccountWithLockout({
@@ -354,7 +356,7 @@ export async function loginDeveloper(input: DeveloperLoginInput) {
   };
 }
 
-export async function loginByRole(input: LoginInput) {
+export async function loginByRole(input: PhoneLoginInput) {
   if (input.role === 'PASSENGER') {
     return loginPassenger(input);
   }
@@ -536,4 +538,79 @@ export async function changeDriverPin(driverId: string, input: ChangePinInput): 
     updatedAt: now,
   });
   await audit('DRIVER_PIN_CHANGED', { channel: input.channel });
+}
+
+export async function loginStationOperator(input: StationLoginInput) {
+  const id = input.identifier.trim().toLowerCase();
+
+  const manager = store.stationManagers.find(
+    (item) => item.email.toLowerCase() === id || item.phone.toLowerCase() === id,
+  );
+  if (manager) {
+    const valid = await bcrypt.compare(input.password, manager.passwordHash);
+    if (!valid) {
+      throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid phone/email or password');
+    }
+
+    const token = signAccessToken({
+      sub: manager.id,
+      role: 'STATION_MANAGER',
+      name: manager.name,
+      email: manager.email,
+      phone: manager.phone,
+      stationId: manager.assignedStationId,
+    });
+
+    return {
+      token,
+      user: {
+        id: manager.id,
+        name: manager.name,
+        email: manager.email,
+        phone: manager.phone,
+        role: 'STATION_MANAGER' as const,
+        stationId: manager.assignedStationId,
+        stationName: manager.stationName,
+      },
+    };
+  }
+
+  const op = store.operators.find(
+    (item) => item.email.toLowerCase() === id || item.phone.toLowerCase() === id,
+  );
+
+  if (!op) {
+    throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid phone/email or password');
+  }
+
+  if (!op.isActive) {
+    throw new AppError(403, 'ACCOUNT_SUSPENDED', 'This operator account is currently suspended');
+  }
+
+  const valid = await bcrypt.compare(input.password, op.passwordHash);
+  if (!valid) {
+    throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid phone/email or password');
+  }
+
+  const token = signAccessToken({
+    sub: op.id,
+    role: 'STATION_OPERATOR',
+    name: op.name,
+    email: op.email,
+    phone: op.phone,
+    stationId: op.assignedStationId,
+  });
+
+  return {
+    token,
+    user: {
+      id: op.id,
+      name: op.name,
+      email: op.email,
+      phone: op.phone,
+      role: 'STATION_OPERATOR' as const,
+      stationId: op.assignedStationId,
+      stationName: op.stationName,
+    },
+  };
 }

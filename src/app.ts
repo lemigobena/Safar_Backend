@@ -6,13 +6,17 @@ import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middlewares/error.middleware.js';
 import { requestMetricsMiddleware } from './middlewares/metrics.middleware.js';
 import { apiRateLimiter } from './middlewares/rateLimit.middleware.js';
+import { approvalsRouter } from './modules/approvals/approvals.routes.js';
 import auditRoutes from './modules/audit/audit.routes.js';
 import authRoutes from './modules/auth/auth.routes.js';
 import developersRoutes from './modules/developers/developers.routes.js';
 import driversRoutes from './modules/drivers/drivers.routes.js';
 import passengersRoutes from './modules/passengers/passengers.routes.js';
 import paymentsRoutes from './modules/payments/payments.routes.js';
+import { reportsRouter } from './modules/reports/reports.routes.js';
 import reservationsRoutes from './modules/reservations/reservations.routes.js';
+import { stationManagersRouter } from './modules/station-managers/station-managers.routes.js';
+import { stationOperatorsRouter } from './modules/station-operators/station-operators.routes.js';
 import tripsRoutes from './modules/trips/trips.routes.js';
 import ussdRoutes from './modules/ussd/ussd.routes.js';
 import vehiclesRoutes from './modules/vehicles/vehicles.routes.js';
@@ -31,6 +35,7 @@ export function createApp() {
           ? true
           : env.CORS_ORIGIN.split(',').map((origin) => origin.trim()),
       credentials: true,
+      exposedHeaders: ['Content-Disposition'],
     }),
   );
 
@@ -78,6 +83,10 @@ export function createApp() {
   app.use('/api/payments', paymentsRoutes);
   app.use('/api/ussd', ussdRoutes);
   app.use('/api/vehicles', vehiclesRoutes);
+  app.use('/api/station-managers', stationManagersRouter);
+  app.use('/api/station-operators', stationOperatorsRouter);
+  app.use('/api/approvals', approvalsRouter);
+  app.use('/api/reports', reportsRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

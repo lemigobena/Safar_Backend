@@ -47,19 +47,22 @@ export function sendSuccess<T>(
   res: Response,
   data: T,
   statusCode = 200,
-  meta?: Record<string, unknown>,
+  metaOrMessage?: Record<string, unknown> | string,
 ): Response {
   const payload: {
     success: true;
     data: T;
+    message?: string;
     meta?: Record<string, unknown>;
   } = {
     success: true,
     data: sanitizeJson(data),
   };
 
-  if (meta !== undefined) {
-    payload.meta = sanitizeJson(meta);
+  if (typeof metaOrMessage === 'string') {
+    payload.message = metaOrMessage;
+  } else if (metaOrMessage !== undefined) {
+    payload.meta = sanitizeJson(metaOrMessage);
   }
 
   return res.status(statusCode).json(payload);

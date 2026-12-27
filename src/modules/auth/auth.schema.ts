@@ -13,7 +13,7 @@ export const ethiopianPhoneSchema = z
 
 export const languageCodeSchema = z.enum(['EN', 'AM', 'AO']);
 
-export const loginSchema = z
+export const phoneLoginSchema = z
   .object({
     phone: ethiopianPhoneSchema,
     password: z.string().min(1, 'Password is required'),
@@ -21,6 +21,15 @@ export const loginSchema = z
     role: z.enum(['DRIVER', 'PASSENGER']).optional(),
   })
   .strict();
+
+export const stationLoginSchema = z
+  .object({
+    identifier: z.string().trim().min(3, 'Phone or email is required'),
+    password: z.string().min(1, 'Password is required'),
+  })
+  .strict();
+
+export const loginSchema = z.union([phoneLoginSchema, stationLoginSchema]);
 
 export const developerLoginSchema = z
   .object({
@@ -47,5 +56,7 @@ export const changePinSchema = z
 
 export type ChangePinInput = z.infer<typeof changePinSchema>;
 export type DeveloperLoginInput = z.infer<typeof developerLoginSchema>;
+export type PhoneLoginInput = z.infer<typeof phoneLoginSchema>;
+export type StationLoginInput = z.infer<typeof stationLoginSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type UpdateLanguageInput = z.infer<typeof updateLanguageSchema>;

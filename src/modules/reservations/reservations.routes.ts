@@ -11,9 +11,19 @@ import {
   holdReservationSchema,
   releaseReservationParamsSchema,
 } from './reservations.schema.js';
+import {
+  checkoutHandler,
+  holdSeatsHandler,
+  listTripReservationsHandler,
+} from './reservations.station.controller.js';
+import {
+  checkoutReservationsSchema,
+  holdSeatsSchema,
+} from './reservations.station.schema.js';
 
 const router = Router();
 
+// Passenger PostgreSQL endpoints
 router.post(
   '/hold',
   authenticate,
@@ -35,6 +45,28 @@ router.delete(
   requireRoles('PASSENGER'),
   validate({ params: releaseReservationParamsSchema }),
   releaseSeatByIdHandler,
+);
+
+// Station Operator / Manager walk-in endpoints
+router.get(
+  '/trip/:tripId',
+  authenticate,
+  requireRoles('STATION_OPERATOR', 'STATION_MANAGER'),
+  listTripReservationsHandler,
+);
+router.post(
+  '/',
+  authenticate,
+  requireRoles('STATION_OPERATOR', 'PASSENGER'),
+  validate({ body: holdSeatsSchema }),
+  holdSeatsHandler,
+);
+router.post(
+  '/checkout',
+  authenticate,
+  requireRoles('STATION_OPERATOR'),
+  validate({ body: checkoutReservationsSchema }),
+  checkoutHandler,
 );
 
 export default router;

@@ -17,8 +17,10 @@ export type LanguageCode = 'EN' | 'AM' | 'AO';
 export interface AccessTokenPayload {
   sub: string;
   role: UserRole;
-  phone: string;
-  preferredLang: LanguageCode;
+  phone?: string | undefined;
+  email?: string | undefined;
+  stationId?: string | undefined;
+  preferredLang?: LanguageCode | undefined;
   name: string;
 }
 
@@ -30,6 +32,9 @@ export function signAccessToken(payload: AccessTokenPayload): string {
   return jwt.sign(payload, env.JWT_SECRET, options);
 }
 
+/** Alias used by Station Operator / Station Manager modules. */
+export const signAuthToken = signAccessToken;
+
 export function verifyAccessToken(token: string): AccessTokenPayload {
   const decoded = jwt.verify(token, env.JWT_SECRET, {
     issuer: 'safar-backend',
@@ -40,18 +45,16 @@ export function verifyAccessToken(token: string): AccessTokenPayload {
   }
 
   const record = decoded as Record<string, unknown>;
-  if (
-    typeof record['sub'] !== 'string' ||
-    typeof record['role'] !== 'string' ||
-    typeof record['phone'] !== 'string'
-  ) {
+  if (typeof record['sub'] !== 'string' || typeof record['role'] !== 'string') {
     throw new Error('Malformed token claims');
   }
 
   return {
     sub: record['sub'],
     role: record['role'] as UserRole,
-    phone: record['phone'],
+    phone: typeof record['phone'] === 'string' ? record['phone'] : '',
+    ...(typeof record['email'] === 'string' ? { email: record['email'] } : {}),
+    ...(typeof record['stationId'] === 'string' ? { stationId: record['stationId'] } : {}),
     preferredLang: (record['preferredLang'] as LanguageCode | undefined) ?? 'EN',
     name: typeof record['name'] === 'string' ? record['name'] : '',
   };

@@ -16,13 +16,14 @@ import {
   changePinSchema,
   developerLoginSchema,
   loginSchema,
+  phoneLoginSchema,
   updateLanguageSchema,
 } from './auth.schema.js';
 
 const router = Router();
 
 router.post('/login', loginRateLimit, validate({ body: loginSchema }), loginHandler);
-router.post('/driver/login', loginRateLimit, validate({ body: loginSchema }), driverLoginHandler);
+router.post('/driver/login', loginRateLimit, validate({ body: phoneLoginSchema }), driverLoginHandler);
 router.post(
   '/developer/login',
   authRateLimiter,
