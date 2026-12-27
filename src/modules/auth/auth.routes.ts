@@ -1,20 +1,49 @@
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/auth.middleware.js';
-import { authRateLimiter } from '../../middlewares/rateLimit.middleware.js';
+import { authRateLimiter, loginRateLimit } from '../../middlewares/rateLimit.middleware.js';
+import { requireRoles } from '../../middlewares/rbac.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
-import { developerLoginHandler, loginHandler, logoutHandler, meHandler } from './auth.controller.js';
-import { developerLoginSchema, loginSchema } from './auth.schema.js';
+import {
+  changePinHandler,
+  developerLoginHandler,
+  driverLoginHandler,
+  loginHandler,
+  logoutHandler,
+  meHandler,
+  updateLanguageHandler,
+} from './auth.controller.js';
+import {
+  changePinSchema,
+  developerLoginSchema,
+  loginSchema,
+  updateLanguageSchema,
+} from './auth.schema.js';
 
 const router = Router();
 
-router.post('/login', authRateLimiter, validate({ body: loginSchema }), loginHandler);
+router.post('/login', loginRateLimit, validate({ body: loginSchema }), loginHandler);
+router.post('/driver/login', loginRateLimit, validate({ body: loginSchema }), driverLoginHandler);
 router.post(
   '/developer/login',
   authRateLimiter,
   validate({ body: developerLoginSchema }),
   developerLoginHandler,
 );
+router.post(
+  '/driver/change-pin',
+  loginRateLimit,
+  authenticate,
+  requireRoles('DRIVER'),
+  validate({ body: changePinSchema }),
+  changePinHandler,
+);
 router.get('/me', authenticate, meHandler);
+router.patch(
+  '/language',
+  authenticate,
+  validate({ body: updateLanguageSchema }),
+  updateLanguageHandler,
+);
 router.post('/logout', authenticate, logoutHandler);
 
 export default router;

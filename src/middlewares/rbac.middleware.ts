@@ -58,4 +58,3 @@ export const blockDeveloperOperationalWrite: RequestHandler = (req, _res, next) 
   }
   next();
 };
-

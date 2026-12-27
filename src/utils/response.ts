@@ -29,9 +29,9 @@ export const Errors = {
     new AppError(403, code, message, details),
   notFound: (code = 'NOT_FOUND', message = 'Resource not found') =>
     new AppError(404, code, message),
-  conflict: (code: string, message: string, details?: unknown) =>
+  conflict: (code = 'CONFLICT', message = 'Conflict', details?: unknown) =>
     new AppError(409, code, message, details),
-  gone: (code: string, message: string, details?: unknown) =>
+  gone: (code = 'GONE', message = 'Resource gone', details?: unknown) =>
     new AppError(410, code, message, details),
 };
 

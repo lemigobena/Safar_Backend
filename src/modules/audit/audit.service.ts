@@ -34,7 +34,7 @@ export interface AuditLogRecordView {
 
 /**
  * Append-only audit trail writer.
- * Intentionally exposes ONLY insert (`log`) — no update or delete methods exist.
+ * Intentionally exposes ONLY insert (`logAudit`) — no update or delete methods exist.
  */
 export async function logAudit(
   entry: AuditLogInput,

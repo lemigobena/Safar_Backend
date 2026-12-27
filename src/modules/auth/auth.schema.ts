@@ -11,11 +11,14 @@ export const ethiopianPhoneSchema = z
     message: 'Enter a valid Ethiopian phone number (e.g. +251911223344 or 0911223344)',
   });
 
+export const languageCodeSchema = z.enum(['EN', 'AM', 'AO']);
+
 export const loginSchema = z
   .object({
     phone: ethiopianPhoneSchema,
     password: z.string().min(1, 'Password is required'),
     channel: z.enum(['Mobile', 'Web']).optional().default('Mobile'),
+    role: z.enum(['DRIVER', 'PASSENGER']).optional(),
   })
   .strict();
 
@@ -27,5 +30,22 @@ export const developerLoginSchema = z
   })
   .strict();
 
-export type LoginInput = z.infer<typeof loginSchema>;
+export const updateLanguageSchema = z
+  .object({
+    preferredLang: languageCodeSchema,
+    channel: z.enum(['Mobile', 'Web']).optional().default('Mobile'),
+  })
+  .strict();
+
+export const changePinSchema = z
+  .object({
+    currentPin: z.string().min(1, 'Current PIN is required').max(72),
+    newPin: z.string().regex(/^\d{6}$/, 'The new PIN must be 6 digits'),
+    channel: z.enum(['Mobile', 'Web']).optional().default('Mobile'),
+  })
+  .strict();
+
+export type ChangePinInput = z.infer<typeof changePinSchema>;
 export type DeveloperLoginInput = z.infer<typeof developerLoginSchema>;
+export type LoginInput = z.infer<typeof loginSchema>;
+export type UpdateLanguageInput = z.infer<typeof updateLanguageSchema>;

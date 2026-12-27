@@ -1,17 +1,32 @@
 import type { RequestHandler } from 'express';
 import { Errors, sendSuccess } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
-import type { DeveloperLoginInput, LoginInput } from './auth.schema.js';
+import type {
+  ChangePinInput,
+  DeveloperLoginInput,
+  LoginInput,
+  UpdateLanguageInput,
+} from './auth.schema.js';
 import {
+  changeDriverPin,
   getAuthenticatedDeveloperProfile,
+  getAuthenticatedDriverProfile,
   getAuthenticatedPassengerProfile,
+  loginByRole,
   loginDeveloper,
-  loginPassenger,
+  loginDriver,
+  updateAuthenticatedLanguage,
 } from './auth.service.js';
 
 export const loginHandler: RequestHandler = async (req, res) => {
   const input = (req.validated?.body ?? req.body) as LoginInput;
-  const result = await loginPassenger(input);
+  const result = await loginByRole(input);
+  sendSuccess(res, result, 200);
+};
+
+export const driverLoginHandler: RequestHandler = async (req, res) => {
+  const input = (req.validated?.body ?? req.body) as LoginInput;
+  const result = await loginDriver(input);
   sendSuccess(res, result, 200);
 };
 
@@ -24,6 +39,12 @@ export const developerLoginHandler: RequestHandler = async (req, res) => {
 export const meHandler: RequestHandler = async (req, res) => {
   if (!req.user) {
     throw Errors.unauthorized();
+  }
+
+  if (req.user.role === 'DRIVER') {
+    const profile = await getAuthenticatedDriverProfile(req.user.id);
+    sendSuccess(res, { role: req.user.role, user: profile }, 200);
+    return;
   }
 
   if (req.user.role === 'PASSENGER') {
@@ -51,6 +72,26 @@ export const meHandler: RequestHandler = async (req, res) => {
     },
     200,
   );
+};
+
+export const updateLanguageHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+
+  const input = (req.validated?.body ?? req.body) as UpdateLanguageInput;
+  const updated = await updateAuthenticatedLanguage(req.user.id, req.user.role, input);
+  sendSuccess(res, updated, 200);
+};
+
+export const changePinHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+
+  const input = (req.validated?.body ?? req.body) as ChangePinInput;
+  await changeDriverPin(req.user.id, input);
+  sendSuccess(res, { changed: true }, 200);
 };
 
 export const logoutHandler: RequestHandler = async (req, res) => {

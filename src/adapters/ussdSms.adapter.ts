@@ -1,14 +1,230 @@
-import crypto from 'node:crypto';
 import { db } from '../config/db.js';
 import { env } from '../config/env.js';
-import type { LanguageCode } from '../utils/jwt.js';
-import { decimalToNumber, normalizeEthiopianPhone } from '../utils/response.js';
 import { logAudit } from '../modules/audit/audit.service.js';
 import {
   BOOKABLE_TRIP_STATUSES,
   holdSeatCore,
   isReservationLockExpired,
 } from '../modules/reservations/reservations.service.js';
+import { decimalToNumber } from '../utils/response.js';
+import { getRecentSimulatedSms, sendSms, type DispatchedSms } from './sms.js';
+import type { LanguageCode } from '../utils/jwt.js';
+import { normalizeEthiopianPhone } from '../utils/response.js';
+import { runWithUssdIdempotency } from '../utils/ussdIdempotency.js';
+import { runDriverMenu } from './ussdDriverMenu.js';
+import {
+  parseChoice,
+  UssdBack,
+  UssdPrompt,
+  UssdRetry,
+  UssdSteps,
+  UssdTooManyErrors,
+} from './ussdSteps.js';
+import {
+  LANG_MENU_PROMPT,
+  makeUssdResponse,
+  translateKnownUssdError,
+  USSD_STRINGS,
+  type UssdRequestInput,
+  type UssdResponsePayload,
+  ussdStepTexts,
+} from './ussdTexts.js';
+
+export {
+  clearRecentSimulatedSms,
+  type DispatchedSms,
+  type DriverTripAlertSmsParams,
+  formatDriverTripAlertSms,
+  formatDriverTripAnnouncedSms,
+  getRecentSimulatedSms,
+  sendSms,
+  type SendSmsParams,
+  setSmsSenderOverride,
+  translateDriverTripAlertReason,
+} from './sms.js';
+export {
+  translateKnownUssdError,
+  type UssdRequestInput,
+  type UssdResponsePayload,
+} from './ussdTexts.js';
+
+function redactPhoneNumbers(text: string): string {
+  return text.replace(/\+?\d[\d\s()-]{6,}\d/g, '[redacted]');
+}
+
+function logUssdError(context: string, sessionId: string, serviceCode: string, err: unknown): void {
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  console.error(`[UssdAdapter] ${context}`, {
+    sessionId,
+    serviceCode,
+    error: redactPhoneNumbers(rawMessage),
+  });
+}
+
+function resolveLanguageChoice(token: string): LanguageCode | null {
+  if (token === '1') return 'EN';
+  if (token === '2') return 'AM';
+  if (token === '3') return 'AO';
+  return null;
+}
+
+class UnexpectedUssdError extends Error {
+  public readonly lang: LanguageCode;
+  public readonly causeError: unknown;
+
+  constructor(lang: LanguageCode, causeError: unknown) {
+    super('Unexpected USSD error');
+    this.lang = lang;
+    this.causeError = causeError;
+  }
+}
+
+async function executeUssdRequest(
+  input: UssdRequestInput,
+  normalizedPhone: string,
+  serviceCode: string,
+  rawText: string,
+): Promise<UssdResponsePayload> {
+  let parts: readonly string[] = rawText === '' ? [] : rawText.split('*');
+  while (true) {
+    try {
+      return await replayUssdSession(input, normalizedPhone, serviceCode, parts);
+    } catch (err) {
+      const cause = err instanceof UnexpectedUssdError ? err.causeError : err;
+      // Each Back removes at least its own key, so this always ends.
+      if (!(cause instanceof UssdBack)) throw err;
+      parts = cause.apply(parts);
+    }
+  }
+}
+
+async function replayUssdSession(
+  input: UssdRequestInput,
+  normalizedPhone: string,
+  serviceCode: string,
+  parts: readonly string[],
+): Promise<UssdResponsePayload> {
+  const isDirectDriverShortcut = serviceCode === '*842*4#';
+
+  if (isDirectDriverShortcut) {
+    let lang: LanguageCode = 'EN';
+    try {
+      const driver = await db.orm.public.Driver.where({ phone: normalizedPhone }).first();
+      lang = driver?.preferredLang ?? 'EN';
+      const t = USSD_STRINGS[lang];
+
+      if (!driver || !driver.isActive) {
+        return makeUssdResponse(input.sessionId, 'END', t.driverNotRegistered, lang);
+      }
+
+      return await runDriverMenu({
+        driver,
+        tokens: parts,
+        lang,
+        t,
+        sessionId: input.sessionId,
+        now: new Date(),
+      });
+    } catch (err) {
+      const translated = translateKnownUssdError(err, lang);
+      if (translated !== null) {
+        return makeUssdResponse(input.sessionId, 'END', translated, lang);
+      }
+      throw new UnexpectedUssdError(lang, err);
+    }
+  }
+
+  const langSteps = new UssdSteps(parts, { wrongChoice: USSD_STRINGS.EN.wrongChoice });
+  let lang: LanguageCode;
+  try {
+    lang = langSteps.ask(
+      LANG_MENU_PROMPT,
+      (token) => resolveLanguageChoice(token) ?? new UssdRetry(),
+    );
+  } catch (err) {
+    if (err instanceof UssdPrompt) {
+      return makeUssdResponse(input.sessionId, 'CON', err.response, 'EN');
+    }
+    if (err instanceof UssdTooManyErrors) {
+      return makeUssdResponse(input.sessionId, 'END', USSD_STRINGS.EN.invalidOption, 'EN');
+    }
+    throw new UnexpectedUssdError('EN', err);
+  }
+
+  const t = USSD_STRINGS[lang];
+  const menuSteps = langSteps.continueWith(ussdStepTexts(t));
+
+  try {
+    const mainSelection = menuSteps.ask(t.mainMenu, parseChoice(4));
+    if (mainSelection !== 4) {
+      return await handlePassengerUssdRequest({
+        ...input,
+        text: parts.join('*'),
+      });
+    }
+
+    const driver = await db.orm.public.Driver.where({ phone: normalizedPhone }).first();
+    if (!driver || !driver.isActive) {
+      return makeUssdResponse(input.sessionId, 'END', t.driverNotRegistered, lang);
+    }
+
+    return await runDriverMenu({
+      driver,
+      tokens: menuSteps,
+      lang,
+      t,
+      sessionId: input.sessionId,
+      now: new Date(),
+    });
+  } catch (err) {
+    if (err instanceof UssdPrompt) {
+      return makeUssdResponse(input.sessionId, 'CON', err.response, lang);
+    }
+    if (err instanceof UssdTooManyErrors) {
+      return makeUssdResponse(input.sessionId, 'END', t.invalidOption, lang);
+    }
+    const translated = translateKnownUssdError(err, lang);
+    if (translated !== null) {
+      return makeUssdResponse(input.sessionId, 'END', translated, lang);
+    }
+    throw new UnexpectedUssdError(lang, err);
+  }
+}
+
+export async function handleUssdRequest(input: UssdRequestInput): Promise<UssdResponsePayload> {
+  const normalizedPhone = normalizeEthiopianPhone(input.phoneNumber);
+  const serviceCode = input.serviceCode.trim();
+  const rawText = input.text;
+
+  const run = () => executeUssdRequest(input, normalizedPhone, serviceCode, rawText);
+
+  try {
+    if (rawText !== '') {
+      return await runWithUssdIdempotency(
+        {
+          normalizedPhone,
+          sessionId: input.sessionId,
+          serviceCode,
+          text: rawText,
+        },
+        run,
+      );
+    }
+    return await run();
+  } catch (err) {
+    const lang = err instanceof UnexpectedUssdError ? err.lang : 'EN';
+    const cause = err instanceof UnexpectedUssdError ? err.causeError : err;
+    logUssdError('Unexpected USSD error', input.sessionId, serviceCode, cause);
+    return makeUssdResponse(input.sessionId, 'END', USSD_STRINGS[lang].genericError, lang);
+  }
+}
+
+export type UssdRequest = UssdRequestInput;
+export type UssdResponse = UssdResponsePayload;
+
+// ============================================================================
+// Passenger SMS Receipts, *842# Flow & Gateway Health
+// ============================================================================
 
 export interface TicketReceiptSmsParams {
   lang: LanguageCode;
@@ -21,27 +237,6 @@ export interface TicketReceiptSmsParams {
   amountEtb: number;
   plateNo?: string;
   lockedUntil?: Date | string | null;
-}
-
-export interface DispatchedSms {
-  providerMessageId: string;
-  to: string;
-  lang: LanguageCode;
-  message: string;
-  delivered: true;
-  mode: 'simulated';
-  sentAt: string;
-  metadata?: Record<string, unknown>;
-}
-
-const recentSimulatedSms: DispatchedSms[] = [];
-
-export function getRecentSimulatedSms(): readonly DispatchedSms[] {
-  return [...recentSimulatedSms];
-}
-
-export function clearRecentSimulatedSms(): void {
-  recentSimulatedSms.length = 0;
 }
 
 function formatDepartureShort(value: Date | string): string {
@@ -78,39 +273,6 @@ export function formatTicketReceiptSms(params: TicketReceiptSmsParams): string {
   }
 }
 
-/**
- * Simulates SMS dispatch. Replace with Ethio Telecom / SMS gateway HTTP call
- * once production gateway credentials are configured.
- */
-export async function sendSms(params: {
-  to: string;
-  message: string;
-  lang: LanguageCode;
-  metadata?: Record<string, unknown>;
-}): Promise<DispatchedSms> {
-  const record: DispatchedSms = {
-    providerMessageId: `SMS-${crypto.randomBytes(5).toString('hex').toUpperCase()}`,
-    to: normalizeEthiopianPhone(params.to),
-    lang: params.lang,
-    message: params.message,
-    delivered: true,
-    mode: 'simulated',
-    sentAt: new Date().toISOString(),
-    ...(params.metadata !== undefined ? { metadata: params.metadata } : {}),
-  };
-
-  recentSimulatedSms.push(record);
-  if (recentSimulatedSms.length > 200) {
-    recentSimulatedSms.shift();
-  }
-
-  if (env.NODE_ENV !== 'test') {
-    console.log(`[SMS:${record.lang}] -> ${record.to}: ${record.message}`);
-  }
-
-  return record;
-}
-
 export async function sendTicketReceiptSms(params: {
   to: string;
   receipt: TicketReceiptSmsParams;
@@ -127,28 +289,7 @@ export async function sendTicketReceiptSms(params: {
   });
 }
 
-// ============================================================================
-// *842# USSD Session Handler
-// ============================================================================
-
-export interface UssdRequest {
-  sessionId: string;
-  phoneNumber: string;
-  text: string;
-  serviceCode: string;
-}
-
-export interface UssdResponse {
-  sessionId: string;
-  type: 'CON' | 'END';
-  message: string;
-  response: string;
-  lang?: LanguageCode;
-  bookingCode?: string;
-  smsPreview?: string;
-}
-
-const USSD_STRINGS: Record<
+const PASSENGER_USSD_STRINGS: Record<
   LanguageCode,
   {
     mainMenu: string;
@@ -249,18 +390,17 @@ const USSD_STRINGS: Record<
   },
 };
 
-function makeUssdResponse(
+function makePassengerUssdResponse(
   sessionId: string,
   type: 'CON' | 'END',
   message: string,
   extra?: { lang?: LanguageCode; bookingCode?: string; smsPreview?: string },
-): UssdResponse {
+): UssdResponsePayload {
+  const base = makeUssdResponse(sessionId, type, message, extra?.lang ?? 'EN');
   return {
-    sessionId,
-    type,
-    message,
-    response: `${type} ${message}`,
-    ...extra,
+    ...base,
+    ...(extra?.bookingCode !== undefined ? { bookingCode: extra.bookingCode } : {}),
+    ...(extra?.smsPreview !== undefined ? { smsPreview: extra.smsPreview } : {}),
   };
 }
 
@@ -337,12 +477,12 @@ async function listActiveBookableRoutes() {
   return Array.from(routeMap.values()).slice(0, 6);
 }
 
-export async function handleUssdRequest(input: UssdRequest): Promise<UssdResponse> {
+async function handlePassengerUssdRequest(input: UssdRequestInput): Promise<UssdResponsePayload> {
   const normalizedPhone = normalizeEthiopianPhone(input.phoneNumber);
   const trimmedText = input.text.trim();
 
   if (trimmedText === '') {
-    return makeUssdResponse(
+    return makePassengerUssdResponse(
       input.sessionId,
       'CON',
       'Welcome to Safar (*842#)\n1. English\n2. አማርኛ\n3. Afaan Oromoo',
@@ -352,18 +492,18 @@ export async function handleUssdRequest(input: UssdRequest): Promise<UssdRespons
   const parts = trimmedText.split('*').map((p) => p.trim());
   const lang = parseLangChoice(parts[0]);
   if (!lang) {
-    return makeUssdResponse(
+    return makePassengerUssdResponse(
       input.sessionId,
       'END',
       'Invalid language choice. Please dial *842# again.',
     );
   }
 
-  const t = USSD_STRINGS[lang];
+  const t = PASSENGER_USSD_STRINGS[lang];
 
   // Level 1: Language selected -> Main menu
   if (parts.length === 1) {
-    return makeUssdResponse(input.sessionId, 'CON', t.mainMenu, { lang });
+    return makePassengerUssdResponse(input.sessionId, 'CON', t.mainMenu, { lang });
   }
 
   const action = parts[1];
@@ -374,12 +514,12 @@ export async function handleUssdRequest(input: UssdRequest): Promise<UssdRespons
 
     if (parts.length === 2) {
       if (routes.length === 0) {
-        return makeUssdResponse(input.sessionId, 'END', t.noRoutes, { lang });
+        return makePassengerUssdResponse(input.sessionId, 'END', t.noRoutes, { lang });
       }
       const lines = routes.map(
         (r, i) => `${i + 1}. ${r.origin} -> ${r.destination} (${r.fareEtb} ETB)`,
       );
-      return makeUssdResponse(
+      return makePassengerUssdResponse(
         input.sessionId,
         'CON',
         `${t.selectRoute}\n${lines.join('\n')}`,
@@ -390,19 +530,19 @@ export async function handleUssdRequest(input: UssdRequest): Promise<UssdRespons
     const routeIdx = Number.parseInt(parts[2] ?? '', 10) - 1;
     const selectedRoute = routes[routeIdx];
     if (!Number.isInteger(routeIdx) || routeIdx < 0 || !selectedRoute) {
-      return makeUssdResponse(input.sessionId, 'END', t.invalidChoice, { lang });
+      return makePassengerUssdResponse(input.sessionId, 'END', t.invalidChoice, { lang });
     }
 
     const routeTrips = selectedRoute.trips.slice(0, 5);
     if (parts.length === 3) {
       if (routeTrips.length === 0) {
-        return makeUssdResponse(input.sessionId, 'END', t.noTrips, { lang });
+        return makePassengerUssdResponse(input.sessionId, 'END', t.noTrips, { lang });
       }
       const lines = routeTrips.map(
         (trip, i) =>
           `${i + 1}. ${formatDepartureShort(trip.plannedDeparture)} | ${trip.fareEtb} ETB | ${trip.availableSeats} left`,
       );
-      return makeUssdResponse(
+      return makePassengerUssdResponse(
         input.sessionId,
         'CON',
         `${t.selectTrip}\n${lines.join('\n')}`,
@@ -413,7 +553,7 @@ export async function handleUssdRequest(input: UssdRequest): Promise<UssdRespons
     const tripIdx = Number.parseInt(parts[3] ?? '', 10) - 1;
     const selectedTrip = routeTrips[tripIdx];
     if (!Number.isInteger(tripIdx) || tripIdx < 0 || !selectedTrip) {
-      return makeUssdResponse(input.sessionId, 'END', t.invalidChoice, { lang });
+      return makePassengerUssdResponse(input.sessionId, 'END', t.invalidChoice, { lang });
     }
 
     const passenger = await db.orm.public.Passenger.where({
@@ -460,7 +600,7 @@ export async function handleUssdRequest(input: UssdRequest): Promise<UssdRespons
         ttlMinutes: env.SEAT_LOCK_TTL_MINUTES,
       });
 
-      return makeUssdResponse(input.sessionId, 'END', msg, {
+      return makePassengerUssdResponse(input.sessionId, 'END', msg, {
         lang,
         bookingCode: held.reservation.bookingCode,
         smsPreview: sms.message,
@@ -471,10 +611,10 @@ export async function handleUssdRequest(input: UssdRequest): Promise<UssdRespons
           ? String((err as { code?: unknown }).code)
           : '';
       if (code === 'TRIP_SOLD_OUT') {
-        return makeUssdResponse(input.sessionId, 'END', t.soldOut, { lang });
+        return makePassengerUssdResponse(input.sessionId, 'END', t.soldOut, { lang });
       }
       if (code === 'TRIP_NOT_BOOKABLE' || code === 'TRIP_NOT_FOUND') {
-        return makeUssdResponse(input.sessionId, 'END', t.tripUnavailable, { lang });
+        return makePassengerUssdResponse(input.sessionId, 'END', t.tripUnavailable, { lang });
       }
       throw err;
     }
@@ -483,7 +623,7 @@ export async function handleUssdRequest(input: UssdRequest): Promise<UssdRespons
   // Branch 2: Check Booking
   if (action === '2') {
     if (parts.length === 2) {
-      return makeUssdResponse(input.sessionId, 'CON', t.enterBookingCodeCheck, { lang });
+      return makePassengerUssdResponse(input.sessionId, 'CON', t.enterBookingCodeCheck, { lang });
     }
 
     const bookingCode = (parts[2] ?? '').toUpperCase();
@@ -504,7 +644,7 @@ export async function handleUssdRequest(input: UssdRequest): Promise<UssdRespons
           normalizeEthiopianPhone(reservation.passenger.phone) === normalizedPhone));
 
     if (!reservation || !phoneMatches) {
-      return makeUssdResponse(input.sessionId, 'END', t.bookingNotFound, { lang });
+      return makePassengerUssdResponse(input.sessionId, 'END', t.bookingNotFound, { lang });
     }
 
     const origin = reservation.trip?.route?.originStation?.city ?? '';
@@ -517,7 +657,7 @@ export async function handleUssdRequest(input: UssdRequest): Promise<UssdRespons
       ? 'Expired'
       : reservation.status;
 
-    return makeUssdResponse(
+    return makePassengerUssdResponse(
       input.sessionId,
       'END',
       t.bookingStatus({
@@ -535,7 +675,7 @@ export async function handleUssdRequest(input: UssdRequest): Promise<UssdRespons
   // Branch 3: Cancel Seat Hold
   if (action === '3') {
     if (parts.length === 2) {
-      return makeUssdResponse(input.sessionId, 'CON', t.enterBookingCodeCancel, { lang });
+      return makePassengerUssdResponse(input.sessionId, 'CON', t.enterBookingCodeCancel, { lang });
     }
 
     const bookingCode = (parts[2] ?? '').toUpperCase();
@@ -620,25 +760,26 @@ export async function handleUssdRequest(input: UssdRequest): Promise<UssdRespons
     });
 
     if (outcome.kind === 'NOT_FOUND') {
-      return makeUssdResponse(input.sessionId, 'END', t.bookingNotFound, { lang });
+      return makePassengerUssdResponse(input.sessionId, 'END', t.bookingNotFound, { lang });
     }
     if (outcome.kind === 'CONFIRMED') {
-      return makeUssdResponse(input.sessionId, 'END', t.bookingAlreadyConfirmed, { lang });
+      return makePassengerUssdResponse(input.sessionId, 'END', t.bookingAlreadyConfirmed, { lang });
     }
     if (outcome.kind === 'EXPIRED') {
-      return makeUssdResponse(input.sessionId, 'END', t.bookingExpired, { lang });
+      return makePassengerUssdResponse(input.sessionId, 'END', t.bookingExpired, { lang });
     }
     if (outcome.kind === 'ALREADY_CANCELLED') {
-      return makeUssdResponse(input.sessionId, 'END', t.bookingAlreadyCancelled, { lang });
+      return makePassengerUssdResponse(input.sessionId, 'END', t.bookingAlreadyCancelled, { lang });
     }
-    return makeUssdResponse(input.sessionId, 'END', t.holdCancelled(bookingCode), {
+    return makePassengerUssdResponse(input.sessionId, 'END', t.holdCancelled(bookingCode), {
       lang,
       bookingCode,
     });
   }
 
-  return makeUssdResponse(input.sessionId, 'END', t.invalidChoice, { lang });
+  return makePassengerUssdResponse(input.sessionId, 'END', t.invalidChoice, { lang });
 }
+
 
 export interface UssdSmsGatewayStatus {
   id: 'ussd_sms';
@@ -662,7 +803,7 @@ export async function getUssdSmsGatewayHealth(): Promise<UssdSmsGatewayStatus> {
     mode: 'simulated',
     status: shortcodeValid ? 'Healthy' : 'Degraded',
     latencyMs: 14,
-    recentSmsCount: recentSimulatedSms.length,
+    recentSmsCount: getRecentSimulatedSms().length,
     lastCheckedAt: new Date().toISOString(),
   };
 }

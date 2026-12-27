@@ -4,11 +4,12 @@
   "description": "Part of the **Safar** Intercity Transportation Coordination and Departure Management System (Group 15).",
   "main": "index.js",
   "scripts": {
-    "test": "tsx --test tests/unit/developer-rbac-contract.test.ts tests/integration/developer-flow.test.ts",
-    "test:developer": "tsx --test tests/unit/developer-rbac-contract.test.ts tests/integration/developer-flow.test.ts",
+    "test": "tsx --import ./tests/setup-env.mjs --test-concurrency=1 --test tests/unit/*.test.ts tests/integration/*.test.ts",
+    "test:developer": "tsx --import ./tests/setup-env.mjs --test tests/unit/developer-rbac-contract.test.ts tests/integration/developer-flow.test.ts",
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
+    "seed:driver": "tsx src/scripts/seed.driver.ts",
     "contract:emit": "prisma contract emit"
   },
   "repository": {

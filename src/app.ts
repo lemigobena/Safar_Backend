@@ -9,11 +9,13 @@ import { apiRateLimiter } from './middlewares/rateLimit.middleware.js';
 import auditRoutes from './modules/audit/audit.routes.js';
 import authRoutes from './modules/auth/auth.routes.js';
 import developersRoutes from './modules/developers/developers.routes.js';
+import driversRoutes from './modules/drivers/drivers.routes.js';
 import passengersRoutes from './modules/passengers/passengers.routes.js';
 import paymentsRoutes from './modules/payments/payments.routes.js';
 import reservationsRoutes from './modules/reservations/reservations.routes.js';
 import tripsRoutes from './modules/trips/trips.routes.js';
 import ussdRoutes from './modules/ussd/ussd.routes.js';
+import vehiclesRoutes from './modules/vehicles/vehicles.routes.js';
 import { sendSuccess } from './utils/response.js';
 
 export function createApp() {
@@ -70,10 +72,12 @@ export function createApp() {
   app.use('/api/developers', developersRoutes);
   app.use('/api/audit', auditRoutes);
   app.use('/api/passengers', passengersRoutes);
+  app.use('/api/drivers', driversRoutes);
   app.use('/api/trips', tripsRoutes);
   app.use('/api/reservations', reservationsRoutes);
   app.use('/api/payments', paymentsRoutes);
   app.use('/api/ussd', ussdRoutes);
+  app.use('/api/vehicles', vehiclesRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
