@@ -3,7 +3,11 @@ import { authenticate } from '../../middlewares/auth.middleware.js';
 import { requireRoles } from '../../middlewares/rbac.middleware.js';
 import { requireUssdGatewaySecret } from '../../middlewares/ussdGateway.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
-import { ussdHandler, ussdSimulatorHandler } from './ussd.controller.js';
+import {
+  passengerUssdSimulatorHandler,
+  ussdHandler,
+  ussdSimulatorHandler,
+} from './ussd.controller.js';
 import { ussdSessionSchema, ussdSimulatorSchema } from './ussd.schema.js';
 
 const router = Router();
@@ -32,6 +36,13 @@ router.post(
   requireRoles('DRIVER'),
   validate({ body: ussdSimulatorSchema }),
   ussdSimulatorHandler,
+);
+router.post(
+  '/passenger/simulator',
+  authenticate,
+  requireRoles('PASSENGER'),
+  validate({ body: ussdSimulatorSchema }),
+  passengerUssdSimulatorHandler,
 );
 
 export default router;

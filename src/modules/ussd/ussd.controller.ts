@@ -45,3 +45,33 @@ export const ussdSimulatorHandler: RequestHandler = async (req, res) => {
   });
   sendUssdResponse(req, res, result);
 };
+
+export const passengerUssdSimulatorHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized('AUTH_REQUIRED', 'Authentication required');
+  }
+
+  const passenger = await db.orm.public.Passenger.where({ id: req.user.id }).first();
+  if (!passenger) {
+    throw Errors.unauthorized('AUTH_TOKEN_INVALID', 'Authenticated passenger account not found');
+  }
+  if (!passenger.isActive) {
+    throw Errors.forbidden('ACCOUNT_DISABLED', 'This passenger account has been deactivated');
+  }
+
+  const input = (req.validated?.body ?? req.body) as UssdSimulatorInput;
+  if (input.serviceCode.trim() === '*842*4#') {
+    throw Errors.forbidden(
+      'DRIVER_USSD_FORBIDDEN',
+      'Passengers cannot invoke the *842*4# driver USSD shortcut',
+    );
+  }
+
+  const result = await handleUssdRequest({
+    sessionId: input.sessionId,
+    phoneNumber: passenger.phone,
+    text: input.text,
+    serviceCode: '*842#',
+  });
+  sendUssdResponse(req, res, result);
+};

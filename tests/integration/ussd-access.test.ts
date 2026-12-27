@@ -367,6 +367,61 @@ describe('USSD gateway authentication and driver simulator access control', () =
     assert.equal(lastSms.to, fx.driverPhone);
   });
 
+  it('allows authenticated passengers on /api/ussd/passenger/simulator for *842# only', async () => {
+    assert.ok(fx);
+
+    const noAuth = await apiRequest(fx.baseUrl, 'POST', '/api/ussd/passenger/simulator', {
+      body: { sessionId: `ussd-pax-noauth-${fx.tag}`, text: '' },
+    });
+    assert.equal(noAuth.status, 401);
+
+    const driverBlocked = await apiRequest(fx.baseUrl, 'POST', '/api/ussd/passenger/simulator', {
+      token: driverToken,
+      body: { sessionId: `ussd-pax-drv-${fx.tag}`, text: '' },
+    });
+    assert.equal(driverBlocked.status, 403);
+    assert.equal(driverBlocked.body.error?.code, 'ROLE_FORBIDDEN');
+
+    const phoneRejected = await apiRequest(fx.baseUrl, 'POST', '/api/ussd/passenger/simulator', {
+      token: passengerToken,
+      body: {
+        sessionId: `ussd-pax-phone-${fx.tag}`,
+        phoneNumber: fx.passengerPhone,
+        text: '',
+      },
+    });
+    assert.equal(phoneRejected.status, 400);
+    assert.equal(phoneRejected.body.error?.code, 'VALIDATION_ERROR');
+
+    const shortcutBlocked = await apiRequest(fx.baseUrl, 'POST', '/api/ussd/passenger/simulator', {
+      token: passengerToken,
+      body: {
+        sessionId: `ussd-pax-drv-shortcut-${fx.tag}`,
+        text: '',
+        serviceCode: '*842*4#',
+      },
+    });
+    assert.equal(shortcutBlocked.status, 403);
+    assert.equal(shortcutBlocked.body.error?.code, 'DRIVER_USSD_FORBIDDEN');
+
+    const ok = await apiRequest<{
+      sessionId: string;
+      type: string;
+      response: string;
+    }>(fx.baseUrl, 'POST', '/api/ussd/passenger/simulator', {
+      token: passengerToken,
+      body: {
+        sessionId: `ussd-pax-ok-${fx.tag}`,
+        text: '1',
+        serviceCode: '*842#',
+      },
+    });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.success, true);
+    assert.equal(ok.body.data.type, 'CON');
+    assert.ok(ok.body.data.response.includes('Safar'));
+  });
+
   for (const [label, secretValue] of [
     ['unset', undefined],
     ['empty', ''],
