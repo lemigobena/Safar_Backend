@@ -407,7 +407,7 @@ function parseMenuPage(responseText: string): { entries: MenuEntry[]; hasMore: b
   let hasMore = false;
 
   for (const line of lines) {
-    if (/^0\.\s+/.test(line)) {
+    if (/^99\.\s+/.test(line)) {
       hasMore = true;
       continue;
     }
@@ -460,7 +460,7 @@ async function readAllMenuPages(
       hasMore: parsed.hasMore,
     });
     if (!parsed.hasMore) break;
-    pageTokens.push('0');
+    pageTokens.push('99');
   }
 
   return pages;
@@ -540,7 +540,9 @@ const FORBIDDEN_ENGLISH_PHRASES = [
   'Selected route',
   'Driver account is inactive',
   'could not be completed',
-  '0. More',
+  '99. More',
+  'Back',
+  '. Menu',
   'Announced',
   'Boarding',
   'Approved',
@@ -707,7 +709,7 @@ describe('Dependable USSD menu integration', () => {
       await createRoute(ids, origin.id, dest.id, `${200 + i * 10}.00`);
     }
 
-    // Page 1 (entries 1..5 + 0. More)
+    // Page 1 (entries 1..5 + 99. More)
     const p1 = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `pg1-${uid()}`,
       phoneNumber: d1.phone,
@@ -722,13 +724,13 @@ describe('Dependable USSD menu integration', () => {
       [1, 2, 3, 4, 5],
     );
     assert.equal(parsedP1.hasMore, true);
-    assert.ok(p1.body.data.response.endsWith('\n0. More'));
+    assert.ok(p1.body.data.response.includes('\n99. More\n0. Back'));
 
-    // Page 2 (entries 6..10 + 0. More)
+    // Page 2 (entries 6..10 + 99. More)
     const p2 = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `pg2-${uid()}`,
       phoneNumber: d1.phone,
-      text: '2*0',
+      text: '2*99',
     });
     assert.equal(p2.status, 200);
     assert.equal(p2.body.data.type, 'CON');
@@ -740,13 +742,13 @@ describe('Dependable USSD menu integration', () => {
     );
     assert.equal(parsedP2.hasMore, true);
 
-    // Choose entry 7 from page 2 (2*0*7*2*0800*1)
+    // Choose entry 7 from page 2 (2*99*7*2*0800*1)
     const entry7 = parsedP2.entries.find((e) => e.number === 7);
     assert.ok(entry7);
     const ann7 = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `ann7-${uid()}`,
       phoneNumber: d1.phone,
-      text: '2*0*7*2*0800*1',
+      text: '2*99*7*2*0800*1',
     });
     assert.equal(ann7.status, 200);
     assert.equal(ann7.body.data.type, 'END');
@@ -758,7 +760,7 @@ describe('Dependable USSD menu integration', () => {
     const p3 = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `pg3-${uid()}`,
       phoneNumber: d2.phone,
-      text: '2*0*0',
+      text: '2*99*99',
     });
     assert.equal(p3.status, 200);
     assert.equal(p3.body.data.type, 'CON');
@@ -767,11 +769,11 @@ describe('Dependable USSD menu integration', () => {
     const entry12 = parsedP3.entries.find((e) => e.number === 12);
     assert.ok(entry12);
 
-    // Choose entry 12 from page 3 (2*0*0*12*2*0800*1)
+    // Choose entry 12 from page 3 (2*99*99*12*2*0800*1)
     const ann12 = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `ann12-${uid()}`,
       phoneNumber: d2.phone,
-      text: '2*0*0*12*2*0800*1',
+      text: '2*99*99*12*2*0800*1',
     });
     assert.equal(ann12.status, 200);
     assert.equal(ann12.body.data.type, 'END');
@@ -787,7 +789,7 @@ describe('Dependable USSD menu integration', () => {
     const zeroOnLastRes = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `last0-${uid()}`,
       phoneNumber: d2.phone,
-      text: ['2', ...lastPage.pageTokens, '0'].join('*'),
+      text: ['2', ...lastPage.pageTokens, '99'].join('*'),
     });
     assert.equal(zeroOnLastRes.status, 200);
     assert.equal(zeroOnLastRes.body.data.type, 'CON');
@@ -796,7 +798,7 @@ describe('Dependable USSD menu integration', () => {
     const zeroOnLast3Res = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `last0x3-${uid()}`,
       phoneNumber: d2.phone,
-      text: ['2', ...lastPage.pageTokens, '0', '0', '0'].join('*'),
+      text: ['2', ...lastPage.pageTokens, '99', '99', '99'].join('*'),
     });
     assert.equal(zeroOnLast3Res.status, 200);
     assert.equal(zeroOnLast3Res.body.data.type, 'END');
@@ -805,9 +807,9 @@ describe('Dependable USSD menu integration', () => {
     // Entries not on the currently shown page are rejected (retry once, end on 3rd wrong)
     for (const [badOnce, badThree] of [
       ['2*7', '2*7*7*7'],
-      ['2*0*2', '2*0*2*2*2'],
-      ['2*0*0*7', '2*0*0*7*7*7'],
-      ['2*0*0*999', '2*0*0*999*999*999'],
+      ['2*99*2', '2*99*2*2*2'],
+      ['2*99*99*7', '2*99*99*7*7*7'],
+      ['2*99*99*999', '2*99*99*999*999*999'],
     ] as const) {
       const res1 = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `offpage1-${uid()}`,
@@ -834,7 +836,7 @@ describe('Dependable USSD menu integration', () => {
       ['2*1e0', '2*1e0*1e0*1e0'],
       ['2* 1', '2* 1* 1* 1'],
       ['2*', '2***'],
-      ['2*0*', '2*0***'],
+      ['2*99*', '2*99***'],
       ['2*01', '2*01*01*01'],
       ['2*+1', '2*+1*+1*+1'],
       ['2*-1', '2*-1*-1*-1'],
@@ -904,7 +906,7 @@ describe('Dependable USSD menu integration', () => {
       return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
 
-    // Page 1 shows 5 soonest trips + 0. More
+    // Page 1 shows 5 soonest trips + 99. More
     const p1 = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `opt4-p1-${uid()}`,
       phoneNumber: driver.phone,
@@ -925,11 +927,11 @@ describe('Dependable USSD menu integration', () => {
       );
     }
 
-    // Page 2 shows entries 6 and 7 without 0. More
+    // Page 2 shows entries 6 and 7 without 99. More
     const p2 = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `opt4-p2-${uid()}`,
       phoneNumber: driver.phone,
-      text: '4*0',
+      text: '4*99',
     });
     assert.equal(p2.status, 200);
     assert.equal(p2.body.data.type, 'CON');
@@ -943,8 +945,8 @@ describe('Dependable USSD menu integration', () => {
 
     // 0 on last page & off-page entry & odd numbers are refused (retry once, end on 3rd wrong)
     for (const [badOnce, badThree] of [
-      ['4*0*0', '4*0*0*0*0'],
-      ['4*0*1', '4*0*1*1*1'],
+      ['4*99*99', '4*99*99*99*99'],
+      ['4*99*1', '4*99*1*1*1'],
       ['4*7', '4*7*7*7'],
       ['4*1.5', '4*1.5*1.5*1.5'],
       ['4*1e0', '4*1e0*1e0*1e0'],
@@ -975,7 +977,7 @@ describe('Dependable USSD menu integration', () => {
     const delay7 = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `opt4-7-${uid()}`,
       phoneNumber: driver.phone,
-      text: '4*0*7*1*2*1',
+      text: '4*99*7*1*2*1',
     });
     assert.equal(delay7.status, 200);
     assert.equal(delay7.body.data.type, 'END');
@@ -1235,7 +1237,7 @@ describe('Dependable USSD menu integration', () => {
     const now = Date.now();
     const tag = envCtx.tag;
 
-    // Create 6 routes so 0. More appears in AM and AO
+    // Create 6 routes so 99. More appears in AM and AO
     const stationNames = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
     const stations: Array<Awaited<ReturnType<typeof createStation>>> = [];
     for (const s of stationNames) {
@@ -1349,7 +1351,7 @@ describe('Dependable USSD menu integration', () => {
       const demandRes2 = await postUssd(baseUrl, ussdHeaders, {
         sessionId: `l-dem2-${uid()}`,
         phoneNumber: driver.phone,
-        text: `${langChoice}*4*1*1*0`,
+        text: `${langChoice}*4*1*1*99`,
         serviceCode: '*842#',
       });
       assertNoFixedEnglishSentence(demandRes2.body.data.response, lang);

@@ -27,6 +27,43 @@ export class UssdTooManyErrors extends Error {
   }
 }
 
+/**
+ * The driver pressed Back or Menu. Every USSD step replays the whole session, so
+ * going back means replaying it without the answers given since that question.
+ */
+export class UssdBack extends Error {
+  private readonly from: number;
+  private readonly until: number;
+
+  constructor(from: number, until: number) {
+    super('USSD back');
+    this.name = 'UssdBack';
+    this.from = from;
+    this.until = until;
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+
+  public apply(tokens: readonly string[]): readonly string[] {
+    return [...tokens.slice(0, this.from), ...tokens.slice(this.until)];
+  }
+}
+
+export const USSD_BACK_KEY = '0';
+export const USSD_MENU_KEY = '00';
+export const USSD_MORE_KEY = '99';
+
+export interface UssdStepTexts {
+  wrongChoice: string;
+  /** Labels of the Back and Menu keys; without them these keys do nothing. */
+  nav?: { back: string; menu: string } | undefined;
+}
+
+/** Where each answered question started, shared by all menus of one session. */
+interface UssdTrail {
+  starts: number[];
+  menuStart: number | null;
+}
+
 export class UssdRetry {
   public readonly message: string | undefined;
 
@@ -37,12 +74,50 @@ export class UssdRetry {
 
 export class UssdSteps {
   private readonly tokens: readonly string[];
-  private readonly texts: { wrongChoice: string };
-  private cursor = 0;
+  private readonly texts: UssdStepTexts;
+  private readonly trail: UssdTrail;
+  private cursor: number;
 
-  constructor(tokens: readonly string[], texts: { wrongChoice: string }) {
+  constructor(
+    tokens: readonly string[],
+    texts: UssdStepTexts,
+    parent?: { cursor: number; trail: UssdTrail },
+  ) {
     this.tokens = tokens;
     this.texts = texts;
+    this.cursor = parent?.cursor ?? 0;
+    this.trail = parent?.trail ?? { starts: [], menuStart: null };
+  }
+
+  /** The same session, going on in another language or menu. */
+  public continueWith(texts: UssdStepTexts): UssdSteps {
+    return new UssdSteps(this.tokens, texts, { cursor: this.cursor, trail: this.trail });
+  }
+
+  /** The Menu key returns to the next question. */
+  public markMenu(): void {
+    this.trail.menuStart = this.cursor;
+  }
+
+  private withNav(prompt: string, start: number): string {
+    const { nav } = this.texts;
+    const { starts, menuStart } = this.trail;
+    if (!nav || starts.length === 0) return prompt;
+    const keys = [`${USSD_BACK_KEY}. ${nav.back}`];
+    if (menuStart !== null && start > menuStart) keys.push(`${USSD_MENU_KEY}. ${nav.menu}`);
+    return `${prompt}\n${keys.join('  ')}`;
+  }
+
+  private navigate(token: string, start: number): void {
+    if (!this.texts.nav) return;
+    const { starts, menuStart } = this.trail;
+    const previous = starts[starts.length - 1];
+    if (token === USSD_BACK_KEY && previous !== undefined) {
+      throw new UssdBack(previous, this.cursor);
+    }
+    if (token === USSD_MENU_KEY && menuStart !== null && start > menuStart) {
+      throw new UssdBack(menuStart, this.cursor);
+    }
   }
 
   public remainingTokens(): readonly string[] {
@@ -50,6 +125,7 @@ export class UssdSteps {
   }
 
   public ask<T>(prompt: string, parse: (token: string) => T | UssdRetry): T {
+    const start = this.cursor;
     let wrongCount = 0;
     let lastErrorMessage: string | null = null;
 
@@ -59,6 +135,7 @@ export class UssdSteps {
         break;
       }
       this.cursor += 1;
+      this.navigate(token, start);
 
       const parsed = parse(token);
       if (parsed instanceof UssdRetry) {
@@ -70,13 +147,15 @@ export class UssdSteps {
         continue;
       }
 
+      this.trail.starts.push(start);
       return parsed;
     }
 
+    const fullPrompt = this.withNav(prompt, start);
     if (lastErrorMessage !== null) {
-      throw new UssdPrompt(`${lastErrorMessage}\n${prompt}`);
+      throw new UssdPrompt(`${lastErrorMessage}\n${fullPrompt}`);
     }
-    throw new UssdPrompt(prompt);
+    throw new UssdPrompt(fullPrompt);
   }
 }
 

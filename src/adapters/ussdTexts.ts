@@ -2,6 +2,7 @@ import type { Models } from '../generated/prisma/contract.d.js';
 import { EAT_OFFSET_MS } from '../utils/ethiopianTime.js';
 import type { LanguageCode } from '../utils/jwt.js';
 import { AppError } from '../utils/response.js';
+import type { UssdStepTexts } from './ussdSteps.js';
 
 export type TripStatus = Models.public_Trip['status'];
 
@@ -75,6 +76,8 @@ export interface UssdMessages {
   confirmCancel: (route: string, when: string, booked: number) => string;
   passengerWebHint: string;
   more: string;
+  back: string;
+  menu: string;
   unknownOrigin: string;
   unknownDestination: string;
   noValidVehicle: string;
@@ -173,6 +176,8 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
       `Cancel ${route} ${when}? ${booked} booked.\n1. Yes, cancel\n2. No`,
     passengerWebHint: 'Passenger booking via *842# is handled by the Passenger gateway module.',
     more: 'More',
+    back: 'Back',
+    menu: 'Menu',
     unknownOrigin: 'Origin',
     unknownDestination: 'Dest',
     noValidVehicle: 'No vehicle with a valid operating permit found for trip announcement.',
@@ -256,6 +261,8 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
       `${route} ${when} ይሰረዝ? ${booked} የያዙ አሉ።\n1. አዎ፣ ሰርዝ\n2. አይ`,
     passengerWebHint: 'የመንገደኞች ምናሌ በተሳፋሪ አገልግሎት በኩል ይሰራል።',
     more: 'ተጨማሪ',
+    back: 'ተመለስ',
+    menu: 'ምናሌ',
     unknownOrigin: 'መነሻ',
     unknownDestination: 'መድረሻ',
     noValidVehicle: 'ለጉዞ ማሳወቂያ የሚሆን ህጋዊ የስራ ፈቃድ ያለው ተሽከርካሪ አልተገኘም።',
@@ -339,6 +346,8 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
       `${route} ${when} haquu? ${booked} qabataniiru.\n1. Eeyyee, haqi\n2. Lakki`,
     passengerWebHint: 'Tajaajilli imalaa karaa kutaa imalaatiin hojjeta.',
     more: 'Dabalata',
+    back: "Deebi'i",
+    menu: 'Baafata',
     unknownOrigin: "Ka'umsa",
     unknownDestination: "Ga'umsa",
     noValidVehicle:
@@ -434,4 +443,8 @@ export function translateKnownUssdError(err: unknown, lang: LanguageCode): strin
     default:
       return null;
   }
+}
+
+export function ussdStepTexts(t: UssdMessages): UssdStepTexts {
+  return { wrongChoice: t.wrongChoice, nav: { back: t.back, menu: t.menu } };
 }

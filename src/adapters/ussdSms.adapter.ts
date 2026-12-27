@@ -5,6 +5,7 @@ import { runWithUssdIdempotency } from '../utils/ussdIdempotency.js';
 import { runDriverMenu } from './ussdDriverMenu.js';
 import {
   parseChoice,
+  UssdBack,
   UssdPrompt,
   UssdRetry,
   UssdSteps,
@@ -17,6 +18,7 @@ import {
   USSD_STRINGS,
   type UssdRequestInput,
   type UssdResponsePayload,
+  ussdStepTexts,
 } from './ussdTexts.js';
 
 export {
@@ -74,8 +76,26 @@ async function executeUssdRequest(
   serviceCode: string,
   rawText: string,
 ): Promise<UssdResponsePayload> {
+  let parts: readonly string[] = rawText === '' ? [] : rawText.split('*');
+  while (true) {
+    try {
+      return await replayUssdSession(input, normalizedPhone, serviceCode, parts);
+    } catch (err) {
+      const cause = err instanceof UnexpectedUssdError ? err.causeError : err;
+      // Each Back removes at least its own key, so this always ends.
+      if (!(cause instanceof UssdBack)) throw err;
+      parts = cause.apply(parts);
+    }
+  }
+}
+
+async function replayUssdSession(
+  input: UssdRequestInput,
+  normalizedPhone: string,
+  serviceCode: string,
+  parts: readonly string[],
+): Promise<UssdResponsePayload> {
   const isDirectDriverShortcut = serviceCode === '*842*4#';
-  const parts = rawText === '' ? [] : rawText.split('*');
 
   if (isDirectDriverShortcut) {
     let lang: LanguageCode = 'EN';
@@ -123,7 +143,7 @@ async function executeUssdRequest(
   }
 
   const t = USSD_STRINGS[lang];
-  const menuSteps = new UssdSteps(langSteps.remainingTokens(), { wrongChoice: t.wrongChoice });
+  const menuSteps = langSteps.continueWith(ussdStepTexts(t));
 
   try {
     const mainSelection = menuSteps.ask(t.mainMenu, parseChoice(4));
@@ -138,7 +158,7 @@ async function executeUssdRequest(
 
     return await runDriverMenu({
       driver,
-      tokens: menuSteps.remainingTokens(),
+      tokens: menuSteps,
       lang,
       t,
       sessionId: input.sessionId,

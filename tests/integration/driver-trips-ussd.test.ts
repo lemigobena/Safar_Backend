@@ -279,7 +279,7 @@ describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD
       },
     );
     assert.equal(demandUssd.status, 200);
-    assert.equal(demandUssd.body.data.type, 'END');
+    assert.equal(demandUssd.body.data.type, 'CON');
     assert.ok(demandUssd.body.data.response.includes('Demand'));
 
     const announceUssd = await apiRequest<{ type: string; response: string }>(

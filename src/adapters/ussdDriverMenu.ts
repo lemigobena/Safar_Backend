@@ -28,6 +28,7 @@ import {
   parseChoice,
   parseClock,
   parseDayMonth,
+  USSD_MORE_KEY,
   UssdPrompt,
   UssdRetry,
   UssdSteps,
@@ -41,6 +42,7 @@ import {
   USSD_STRINGS,
   type UssdMessages,
   type UssdResponsePayload,
+  ussdStepTexts,
 } from './ussdTexts.js';
 
 const CHOICE_PAGE_SIZE = 5;
@@ -78,7 +80,8 @@ const CANCEL_REASON_OPTIONS = [
 
 export interface RunDriverMenuParams {
   driver: { id: string; phone: string };
-  tokens: readonly string[];
+  /** The driver's answers, or the open session when another menu came first. */
+  tokens: readonly string[] | UssdSteps;
   lang: LanguageCode;
   t?: UssdMessages | undefined;
   sessionId: string;
@@ -109,13 +112,13 @@ function askPagedChoice<T>(
       .map((item, idx) => formatItem(item, start + idx + 1));
 
     if (hasMore) {
-      lines.push(`0. ${moreLabel}`);
+      lines.push(`${USSD_MORE_KEY}. ${moreLabel}`);
     }
 
     const pagePrompt = prompt ? `${prompt}\n${lines.join('\n')}` : lines.join('\n');
 
     const result = steps.ask<number | 'more'>(pagePrompt, (token) => {
-      if (token === '0') {
+      if (token === USSD_MORE_KEY) {
         return hasMore ? 'more' : new UssdRetry();
       }
       if (!PLAIN_POSITIVE_INT_REGEX.test(token)) {
@@ -151,7 +154,7 @@ function displayPagedList<T>(
     footer?: string | undefined;
     pageSize?: number | undefined;
   } = {},
-): string {
+): never {
   const pageSize = options.pageSize ?? DISPLAY_PAGE_SIZE;
   let page = 0;
 
@@ -175,11 +178,12 @@ function displayPagedList<T>(
     }
 
     if (!hasMore) {
-      return lines.join('\n');
+      // Stays open, so the driver can go back or to the menu.
+      return steps.ask<never>(lines.join('\n'), () => new UssdRetry());
     }
 
-    lines.push(`0. ${moreLabel}`);
-    steps.ask<'more'>(lines.join('\n'), (token) => (token === '0' ? 'more' : new UssdRetry()));
+    lines.push(`${USSD_MORE_KEY}. ${moreLabel}`);
+    steps.ask<'more'>(lines.join('\n'), (token) => (token === USSD_MORE_KEY ? 'more' : new UssdRetry()));
     page += 1;
   }
 }
@@ -219,7 +223,7 @@ async function handleDemandAction(
   }
 
   const allZero = demand.corridors.every((c) => c.totalWaiting === 0);
-  const finalPage = displayPagedList(
+  return displayPagedList(
     steps,
     demand.corridors,
     t.more,
@@ -237,8 +241,6 @@ async function handleDemandAction(
       pageSize: DISPLAY_PAGE_SIZE,
     },
   );
-
-  return makeUssdResponse(sessionId, 'END', finalPage, lang);
 }
 
 async function handleAnnounceAction(
@@ -550,7 +552,7 @@ async function handleMyTripsAction(
     return comparePlainText(a.id, b.id);
   });
 
-  const finalPage = displayPagedList(
+  return displayPagedList(
     steps,
     filtered,
     t.more,
@@ -562,8 +564,6 @@ async function handleMyTripsAction(
     },
     { pageSize: DISPLAY_PAGE_SIZE },
   );
-
-  return makeUssdResponse(sessionId, 'END', finalPage, lang);
 }
 
 async function handleDelayOrCancelAction(
@@ -706,7 +706,11 @@ export async function runDriverMenu(params: RunDriverMenuParams): Promise<UssdRe
   const sendSmsFn = params.sendSmsFn ?? sendSms;
   const formatAnnouncedSmsFn = params.formatAnnouncedSmsFn ?? formatDriverTripAnnouncedSms;
 
-  const steps = new UssdSteps(tokens, { wrongChoice: t.wrongChoice });
+  const steps =
+    tokens instanceof UssdSteps
+      ? tokens.continueWith(ussdStepTexts(t))
+      : new UssdSteps(tokens, ussdStepTexts(t));
+  steps.markMenu();
 
   try {
     const action = steps.ask(t.driverMenu, parseChoice(4));

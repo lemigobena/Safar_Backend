@@ -224,7 +224,7 @@ describe('USSD gateway authentication and driver simulator access control', () =
       );
       assert.equal(res.status, 200);
       assert.equal(res.body.success, true);
-      assert.equal(res.body.data.type, 'END');
+      assert.equal(res.body.data.type, 'CON');
       assert.ok(res.body.data.response.includes('Demand'));
     });
   }

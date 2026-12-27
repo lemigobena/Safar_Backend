@@ -4,7 +4,7 @@ import { ethiopianPhoneSchema } from '../auth/auth.schema.js';
 
 const ussdSessionFields = {
   sessionId: z.string().trim().min(1, 'sessionId is required').max(128),
-  text: z.string().max(200).optional().default(''),
+  text: z.string().max(500).optional().default(''),
   serviceCode: z
     .string()
     .trim()

@@ -588,7 +588,8 @@ describe('Driver USSD interactive menu integration', () => {
       phoneNumber: driver.phone,
       text: `1*3*${toDdMm(targetDate)}`,
     });
-    assert.equal(demandRes.body.data.type, 'END');
+    assert.equal(demandRes.body.data.type, 'CON');
+    assert.ok(demandRes.body.data.response.endsWith('\n0. Back  00. Menu'));
     assert.ok(demandRes.body.data.response.includes(`Demand (${targetDate}):`));
     assert.ok(demandRes.body.data.response.includes('Out 7 | Ret 0'));
     assert.equal(
@@ -601,7 +602,7 @@ describe('Driver USSD interactive menu integration', () => {
       phoneNumber: driver.phone,
       text: `1*3*${toDdMm(emptyDate)}`,
     });
-    assert.equal(emptyDemandRes.body.data.type, 'END');
+    assert.equal(emptyDemandRes.body.data.type, 'CON');
     assert.ok(emptyDemandRes.body.data.response.includes(`Demand (${emptyDate}):`));
     assert.ok(emptyDemandRes.body.data.response.includes('No recorded demand for this period.'));
   });
@@ -701,6 +702,78 @@ describe('Driver USSD interactive menu integration', () => {
     const confirmed = await step(['2', '1', '2', '0800', '1'], midnight + 60_000);
     assert.equal(confirmed.response, 'Nothing was changed.');
     assert.equal((await db.orm.public.Trip.where({ driverId: driver.id }).all()).length, 0);
+  });
+
+  it('goes back one question or to the menu, and never repeats a finished action', async () => {
+    const envCtx = await createBaseHierarchy(ids);
+    const { driver } = await createDriverAndVehicle(ids, envCtx.operator.id, envCtx.pinHash);
+    const origin = await createStation(ids, envCtx.region.id, `Addis-${envCtx.tag}`, '1');
+    const dest = await createStation(ids, envCtx.region.id, `Jimma-${envCtx.tag}`, '2');
+    await createRoute(ids, origin.id, dest.id, '420.00', 350);
+    const sessionId = `back-${uid()}`;
+    const send = async (text: string, serviceCode = '*842*4#') => {
+      const res = await postUssd(baseUrl, ussdHeaders, {
+        sessionId,
+        phoneNumber: driver.phone,
+        text,
+        serviceCode,
+      });
+      return res.body.data;
+    };
+    const trips = () => db.orm.public.Trip.where({ driverId: driver.id }).all();
+
+    // The first screen has nothing before it.
+    const menu = await send('');
+    assert.equal(menu.response.includes('0. Back'), false);
+    assert.equal((await send('0')).response, `Wrong choice. Try again.\n${menu.response}`);
+
+    // Every question shows the way back, and Back drops exactly one answer.
+    const route = await send('2');
+    assert.ok(route.response.endsWith('\n0. Back  00. Menu'));
+    const day = await send('2*1');
+    const time = await send('2*1*2');
+    assert.equal((await send('2*1*2*0')).response, day.response);
+    assert.equal((await send('2*1*2*0*0')).response, route.response);
+    assert.equal((await send('2*1*2*0*0*0')).response, menu.response);
+    assert.equal((await send('2*1*2*00')).response, menu.response);
+
+    // Wrong keys before Back do not count as answers, and midnight is still a time.
+    assert.equal((await send('2*1*2*9*0')).response, day.response);
+    assert.ok((await send('2*1*2*0000')).response.includes('00:00'));
+
+    // Back from a result page works too.
+    const demandDay = await send('1');
+    assert.equal((await send('1*1*0')).response, demandDay.response);
+    assert.equal((await send('1*1*00*2*1*2')).response, time.response);
+
+    // Language and main menu are part of the same way back.
+    const main = await send('1', '*842#');
+    assert.ok(main.response.endsWith('\n0. Back'));
+    assert.equal((await send('1*4*0', '*842#')).response, main.response);
+    assert.equal((await send('1*0', '*842#')).response, (await send('', '*842#')).response);
+
+    // The driver changes the time after reading the summary: only the new time is saved.
+    assert.ok((await send('2*1*2*0800')).response.includes('08:00'));
+    const changed = await send('2*1*2*0800*0*0930');
+    assert.ok(changed.response.includes('09:30'));
+    assert.equal(changed.response.includes('08:00'), false);
+    assert.equal((await trips()).length, 0);
+    const done = await send('2*1*2*0800*0*0930*1');
+    assert.equal(done.type, 'END');
+    assert.ok(done.response.includes('Trip announced'));
+
+    // After the call ended, Back and Menu can neither undo nor repeat it.
+    for (const extra of ['0', '0*1', '00', '00*2*1*2*1500*1']) {
+      assert.equal((await send(`2*1*2*0800*0*0930*1*${extra}`)).type, 'END');
+    }
+    const saved = await trips();
+    for (const trip of saved) ids.tripIds.push(trip.id);
+    assert.equal(saved.length, 1);
+    const nextDay = addDaysToEthiopianDate(getEthiopianDate(new Date()), 1);
+    assert.equal(
+      new Date(saved[0]?.plannedDeparture ?? 0).getTime(),
+      ethiopianDateHourToInstant(nextDay, 9, 30).getTime(),
+    );
   });
 
   it('changes nothing when extra keys follow the last answer', async () => {
@@ -1108,7 +1181,7 @@ describe('Driver USSD interactive menu integration', () => {
       ids.tripIds.push(t.id);
     }
 
-    // 5 visible trips -> page 1 has 4 entries + 0. More
+    // 5 visible trips -> page 1 has 4 entries + 99. More
     const p1 = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `my-p1-${uid()}`,
       phoneNumber: driver.phone,
@@ -1120,17 +1193,17 @@ describe('Driver USSD interactive menu integration', () => {
         `1. Addis-${envCtx.tag}->Hawassa-${envCtx.tag} ${formatShortEat(depApproved)} | Approved [APR-1904] (1/44)`,
       ),
     );
-    assert.ok(p1.body.data.response.endsWith('\n0. More'));
+    assert.ok(p1.body.data.response.includes('\n99. More\n0. Back'));
     assert.equal(p1.body.data.response.includes('Cancelled'), false);
     assert.equal(p1.body.data.response.includes('Departed'), false);
 
-    // Page 2 has the 5th visible trip (Boarding) and ends
+    // Page 2 has the 5th visible trip (Boarding); the driver can go back from it
     const p2 = await postUssd(baseUrl, ussdHeaders, {
       sessionId: `my-p2-${uid()}`,
       phoneNumber: driver.phone,
-      text: '3*0',
+      text: '3*99',
     });
-    assert.equal(p2.body.data.type, 'END');
+    assert.equal(p2.body.data.type, 'CON');
     assert.ok(p2.body.data.response.includes('5. '));
     assert.ok(p2.body.data.response.includes('Boarding'));
     assert.equal(p2.body.data.response.includes('Cancelled'), false);
