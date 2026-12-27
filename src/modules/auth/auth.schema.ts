@@ -29,5 +29,14 @@ export const updateLanguageSchema = z
   })
   .strict();
 
+export const changePinSchema = z
+  .object({
+    currentPin: z.string().min(1, 'Current PIN is required').max(72),
+    newPin: z.string().regex(/^\d{6}$/, 'The new PIN must be 6 digits'),
+    channel: z.enum(['Mobile', 'Web']).optional().default('Mobile'),
+  })
+  .strict();
+
+export type ChangePinInput = z.infer<typeof changePinSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type UpdateLanguageInput = z.infer<typeof updateLanguageSchema>;

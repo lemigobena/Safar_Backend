@@ -39,6 +39,8 @@ export interface TripSettlementLedger {
     settledAt: string;
     verifiedByOperatorName: string | null;
   } | null;
+  /** Every payment the station made for this trip, newest first. */
+  payments: Array<{ id: string; amountEtb: number; paidAt: string }>;
 }
 
 function toCents(etb: number): number {
@@ -174,6 +176,11 @@ function buildTripSettlementLedger(trip: {
           verifiedByOperatorName: latestSettlement.operator?.name ?? null,
         }
       : null,
+    payments: sortedSettlements.map((s) => ({
+      id: s.id,
+      amountEtb: fromCents(toCents(decimalToNumber(s.amount))),
+      paidAt: s.settledAt.toISOString(),
+    })),
   };
 }
 

@@ -1,7 +1,8 @@
 import type { RequestHandler } from 'express';
 import { Errors, sendSuccess } from '../../utils/response.js';
-import type { LoginInput, UpdateLanguageInput } from './auth.schema.js';
+import type { ChangePinInput, LoginInput, UpdateLanguageInput } from './auth.schema.js';
 import {
+  changeDriverPin,
   getAuthenticatedDriverProfile,
   getAuthenticatedPassengerProfile,
   loginByRole,
@@ -61,4 +62,14 @@ export const updateLanguageHandler: RequestHandler = async (req, res) => {
   const input = (req.validated?.body ?? req.body) as UpdateLanguageInput;
   const updated = await updateAuthenticatedLanguage(req.user.id, req.user.role, input);
   sendSuccess(res, updated, 200);
+};
+
+export const changePinHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+
+  const input = (req.validated?.body ?? req.body) as ChangePinInput;
+  await changeDriverPin(req.user.id, input);
+  sendSuccess(res, { changed: true }, 200);
 };

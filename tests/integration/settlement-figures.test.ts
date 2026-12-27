@@ -521,6 +521,7 @@ describe('Driver settlement figures', () => {
           outstandingEtb: number;
           settlementStatus: string;
           settlement: { id: string; settledAmountEtb: number; verifiedByOperatorName: string | null } | null;
+          payments: Array<{ id: string; amountEtb: number; paidAt: string }>;
         }>;
       };
     }>('/api/drivers/settlements', fx.token);
@@ -559,6 +560,15 @@ describe('Driver settlement figures', () => {
     assert.equal(settledRow.settlement?.id, secondPart.id);
     assert.equal(settledRow.settlement?.settledAmountEtb, 200.2);
     assert.equal(settledRow.settlement?.verifiedByOperatorName, 'Olit Operator');
+    assert.deepEqual(pendingRow.payments, []);
+    assert.deepEqual(partialRow.payments.map((p) => p.amountEtb), [150.25]);
+    // Every part payment is listed, newest first.
+    assert.equal(settledRow.payments.length, 2);
+    assert.equal(settledRow.payments[0]?.id, secondPart.id);
+    assert.equal(
+      Math.round(settledRow.payments.reduce((sum, p) => sum + p.amountEtb * 100, 0)),
+      30030,
+    );
 
     assert.equal(summary.totalNetPayoutEtb, 1051.15);
     assert.equal(summary.totalSettledEtb, 450.55);

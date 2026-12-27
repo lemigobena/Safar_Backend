@@ -5,7 +5,7 @@ import { signAccessToken } from '../../utils/jwt.js';
 import type { LanguageCode, UserRole } from '../../utils/jwt.js';
 import { Errors } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
-import type { LoginInput, UpdateLanguageInput } from './auth.schema.js';
+import type { ChangePinInput, LoginInput, UpdateLanguageInput } from './auth.schema.js';
 
 export interface SafeDriverView {
   id: string;
@@ -376,4 +376,71 @@ export async function updateAuthenticatedLanguage(
     'ROLE_FORBIDDEN',
     `Language update via this endpoint is not configured for role ${role}`,
   );
+}
+
+/**
+ * Wrong current PINs count towards the same lockout as sign-in, so an unlocked phone
+ * cannot be used to guess the PIN. They answer 400, not 401: the session is still valid.
+ */
+export async function changeDriverPin(driverId: string, input: ChangePinInput): Promise<void> {
+  const driver = await db.orm.public.Driver.where({ id: driverId }).first();
+  if (!driver) {
+    throw Errors.notFound('DRIVER_NOT_FOUND', 'Driver account not found');
+  }
+
+  const now = new Date();
+  const lockedError = (lockedUntil: Date) =>
+    Errors.forbidden(
+      'ACCOUNT_LOCKED',
+      'Account temporarily locked due to too many failed attempts',
+      {
+        lockedUntil: lockedUntil.toISOString(),
+        remainingSeconds: Math.ceil((lockedUntil.getTime() - now.getTime()) / 1000),
+      },
+    );
+  if (driver.lockedUntil && driver.lockedUntil.getTime() > now.getTime()) {
+    throw lockedError(driver.lockedUntil);
+  }
+
+  const audit = (action: string, newValue: Record<string, string | number | null>) =>
+    logAudit({
+      entityType: 'Driver',
+      entityId: driver.id,
+      action,
+      newValue,
+      actorId: driver.id,
+      actorRole: 'DRIVER',
+      channel: input.channel,
+    });
+
+  if (!(await bcrypt.compare(input.currentPin, driver.passwordHash))) {
+    const failedAttempts = (driver.lockedUntil ? 0 : driver.failedAttempts) + 1;
+    const lockedUntil =
+      failedAttempts >= env.AUTH_MAX_FAILED_ATTEMPTS
+        ? new Date(now.getTime() + env.AUTH_LOCKOUT_MINUTES * 60_000)
+        : null;
+    await db.orm.public.Driver.where({ id: driver.id }).update({
+      failedAttempts,
+      lockedUntil,
+      updatedAt: now,
+    });
+    await audit(lockedUntil ? 'DRIVER_PIN_CHANGE_LOCKED' : 'DRIVER_PIN_CHANGE_FAILED', {
+      failedAttempts,
+      lockedUntil: lockedUntil?.toISOString() ?? null,
+    });
+    if (lockedUntil) throw lockedError(lockedUntil);
+    throw Errors.badRequest('WRONG_CURRENT_PIN', 'The current PIN is not correct');
+  }
+
+  if (input.newPin === input.currentPin) {
+    throw Errors.badRequest('PIN_UNCHANGED', 'The new PIN must be different from the current PIN');
+  }
+
+  await db.orm.public.Driver.where({ id: driver.id }).update({
+    passwordHash: await bcrypt.hash(input.newPin, 10),
+    failedAttempts: 0,
+    lockedUntil: null,
+    updatedAt: now,
+  });
+  await audit('DRIVER_PIN_CHANGED', { channel: input.channel });
 }
