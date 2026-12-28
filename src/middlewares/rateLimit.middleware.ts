@@ -111,7 +111,7 @@ export function createRateLimiter(options: RateLimitOptions): RequestHandler {
 
 export const apiRateLimiter = createRateLimiter({
   windowMs: 60_000,
-  max: 120,
+  max: env.NODE_ENV === 'production' ? 120 : 1200,
   keyPrefix: 'api',
 });
 

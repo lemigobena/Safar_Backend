@@ -1,32 +1,31 @@
 import type { RequestHandler } from 'express';
 import { Errors, sendSuccess } from '../../utils/response.js';
 import type {
+  ChangeDeveloperPasswordInput,
+  DeleteDeveloperAccountInput,
   ProvisionAccountInput,
   SimulateUssdInput,
   ToggleAccountStatusInput,
   UnlockAccountInput,
-  UpdateDeveloperConfigInput,
   VerifyWebhookInput,
 } from './developers.schema.js';
 import {
+  changeDeveloperPassword,
+  deleteDeveloperAccount,
   getDeveloperLogsSnapshot,
   getDiagnosticsOverview,
   getGatewayHealthReport,
   getRuntimeTelemetry,
   getSystemConfigHydrated,
-  listManagedServices,
+  listAllAccounts,
+  listServiceHealthStatuses,
   listSimulatedSmsOutbox,
-  listTopTierAccounts,
-  provisionTopTierAccount,
+  provisionSystemAdminAccount,
   simulateDeveloperUssd,
-  startManagedService,
-  stopManagedService,
   testWebhookSignature,
-  toggleTopTierAccountStatus,
+  toggleManageableAccountStatus,
   triggerManualSeatLockSweep,
-  unlockTopTierAccount,
-  updateSystemConfig,
-  type ManagedServiceInfo,
+  unlockManageableAccount,
 } from './developers.service.js';
 
 export const getDiagnosticsHandler: RequestHandler = async (_req, res) => {
@@ -44,11 +43,8 @@ export const getDeveloperLogsHandler: RequestHandler = async (_req, res) => {
   sendSuccess(res, snapshot, 200);
 };
 
-export const getGatewaysHandler: RequestHandler = async (req, res) => {
-  const query = (req.validated?.query ?? req.query) as { simulateTimeout?: 'true' | 'false' };
-  const report = await getGatewayHealthReport({
-    simulateTimeout: query.simulateTimeout === 'true',
-  });
+export const getGatewaysHandler: RequestHandler = async (_req, res) => {
+  const report = await getGatewayHealthReport();
   sendSuccess(res, report, 200);
 };
 
@@ -58,39 +54,15 @@ export const getConfigHandler: RequestHandler = async (_req, res) => {
 };
 
 export const listServicesHandler: RequestHandler = async (_req, res) => {
-  const services = await listManagedServices();
-  sendSuccess(res, { services }, 200);
+  const report = await listServiceHealthStatuses();
+  sendSuccess(res, report, 200);
 };
 
-export const stopServiceHandler: RequestHandler = async (req, res) => {
+export const listAccountsHandler: RequestHandler = async (req, res) => {
   if (!req.user) {
     throw Errors.unauthorized();
   }
-  const params = (req.validated?.params ?? req.params) as { id: ManagedServiceInfo['id'] };
-  const service = await stopManagedService(params.id, req.user.id);
-  sendSuccess(res, service, 200);
-};
-
-export const startServiceHandler: RequestHandler = async (req, res) => {
-  if (!req.user) {
-    throw Errors.unauthorized();
-  }
-  const params = (req.validated?.params ?? req.params) as { id: ManagedServiceInfo['id'] };
-  const service = await startManagedService(params.id, req.user.id);
-  sendSuccess(res, service, 200);
-};
-
-export const updateConfigHandler: RequestHandler = async (req, res) => {
-  if (!req.user) {
-    throw Errors.unauthorized();
-  }
-  const input = (req.validated?.body ?? req.body) as UpdateDeveloperConfigInput;
-  const updated = await updateSystemConfig(input, req.user.id);
-  sendSuccess(res, updated, 200);
-};
-
-export const listAccountsHandler: RequestHandler = async (_req, res) => {
-  const data = await listTopTierAccounts();
+  const data = await listAllAccounts(req.user.id);
   sendSuccess(res, data, 200);
 };
 
@@ -99,7 +71,7 @@ export const provisionAccountHandler: RequestHandler = async (req, res) => {
     throw Errors.unauthorized();
   }
   const input = (req.validated?.body ?? req.body) as ProvisionAccountInput;
-  const account = await provisionTopTierAccount(input, req.user.id);
+  const account = await provisionSystemAdminAccount(input, req.user.id);
   sendSuccess(res, account, 201);
 };
 
@@ -109,7 +81,7 @@ export const toggleAccountStatusHandler: RequestHandler = async (req, res) => {
   }
   const params = (req.validated?.params ?? req.params) as { id: string };
   const input = (req.validated?.body ?? req.body) as ToggleAccountStatusInput;
-  const updated = await toggleTopTierAccountStatus(params.id, input, req.user.id);
+  const updated = await toggleManageableAccountStatus(params.id, input, req.user.id);
   sendSuccess(res, updated, 200);
 };
 
@@ -119,8 +91,26 @@ export const unlockAccountHandler: RequestHandler = async (req, res) => {
   }
   const params = (req.validated?.params ?? req.params) as { id: string };
   const input = (req.validated?.body ?? req.body) as UnlockAccountInput;
-  const unlocked = await unlockTopTierAccount(params.id, input, req.user.id);
+  const unlocked = await unlockManageableAccount(params.id, input, req.user.id);
   sendSuccess(res, unlocked, 200);
+};
+
+export const changeDeveloperPasswordHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const input = (req.validated?.body ?? req.body) as ChangeDeveloperPasswordInput;
+  const result = await changeDeveloperPassword(req.user.id, input);
+  sendSuccess(res, result, 200);
+};
+
+export const deleteDeveloperAccountHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const input = (req.validated?.body ?? req.body) as DeleteDeveloperAccountInput;
+  const result = await deleteDeveloperAccount(req.user.id, input);
+  sendSuccess(res, result, 200);
 };
 
 export const triggerSeatLockSweepHandler: RequestHandler = async (req, res) => {
