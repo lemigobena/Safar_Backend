@@ -150,7 +150,7 @@ describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD
       tripId: announcedTripId,
       driverId: fx.driverId,
       operatorId: fx.operatorId,
-      amount: '1300.00',
+      amount: '1105.00',
       settledAt: now,
     });
 
@@ -196,7 +196,7 @@ describe('Driver Trips, Manifest Privacy, Settlements, Delay/Cancel & *842# USSD
     assert.equal(settleRes.body.data.settlement.grossFaresEtb, 1300);
     assert.equal(settleRes.body.data.settlement.mobileMoneyEtb, 650);
     assert.equal(settleRes.body.data.settlement.walkInCashEtb, 650);
-    assert.equal(settleRes.body.data.settlement.netDriverPayoutEtb, 1300);
+    assert.equal(settleRes.body.data.settlement.netDriverPayoutEtb, 1105);
     assert.equal(settleRes.body.data.settlement.cashHandoverEtb, 650);
     assert.equal(settleRes.body.data.settlement.settlementStatus, 'SETTLED');
     assert.equal(

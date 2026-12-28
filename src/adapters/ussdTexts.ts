@@ -1,4 +1,5 @@
 import type { Models } from '../generated/prisma/contract.d.js';
+import type { QueueRequestStatus } from '../modules/queue-requests/queue-requests.service.js';
 import { EAT_OFFSET_MS } from '../utils/ethiopianTime.js';
 import type { LanguageCode } from '../utils/jwt.js';
 import { AppError } from '../utils/response.js';
@@ -21,8 +22,13 @@ export interface UssdResponsePayload {
 }
 
 export interface UssdErrorMessages {
+  QUEUE_EMPTY: string;
+  QUEUE_REQUEST_OVERLAP: string;
+  QUEUE_REQUEST_CLOSED: string;
   LICENSE_EXPIRED: string;
   LICENSE_EXPIRES_BEFORE_DEPARTURE: string;
+  ROUTE_NOT_ASSIGNED: string;
+  ROUTE_NOT_ALLOWED: string;
   PERMIT_EXPIRED: string;
   PERMIT_EXPIRES_BEFORE_DEPARTURE: string;
   TRIP_OVERLAP: (route?: string, startTimeEat?: string) => string;
@@ -74,6 +80,17 @@ export interface UssdMessages {
   chooseDelayReason: string;
   chooseCancelReason: string;
   confirmCancel: (route: string, when: string, booked: number) => string;
+  chooseQueueAction: string;
+  chooseQueue: string;
+  queueLine: (num: number, origin: string, dest: string, waiting: number) => string;
+  noQueues: string;
+  confirmQueueRequest: (lines: string, waiting: number) => string;
+  queueRequested: (lines: string) => string;
+  chooseQueueRequest: string;
+  noQueueRequests: string;
+  queueRequestStatuses: Record<QueueRequestStatus, string>;
+  confirmQueueCancel: (line: string) => string;
+  queueRequestCancelled: string;
   passengerWebHint: string;
   more: string;
   back: string;
@@ -146,7 +163,7 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
     mainMenu:
       'Safar (*842#)\n1. Search & Book Trip\n2. Check Booking\n3. Cancel Seat Hold\n4. Driver menu',
     driverMenu:
-      'Safar Driver Menu\n1. View Demand (Out/Return)\n2. Announce Intended Trip\n3. My Trips & APR Status\n4. Report Delay / Cancel',
+      'Safar Driver Menu\n1. View Demand (Out/Return)\n2. Announce Intended Trip\n3. My Trips & APR Status\n4. Report Delay / Cancel\n5. Take a Queue',
     driverNotRegistered:
       'Phone not registered as an active Safar Driver. Visit a Station Operator with your National ID.',
     noActiveTrips: 'No active trips found for your driver profile.',
@@ -174,6 +191,25 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
     chooseCancelReason: 'Why cancel?\n1. Vehicle problem\n2. Road / weather\n3. I cannot drive',
     confirmCancel: (route, when, booked) =>
       `Cancel ${route} ${when}? ${booked} booked.\n1. Yes, cancel\n2. No`,
+    chooseQueueAction: 'Queues:\n1. Ask to take a queue\n2. My requests',
+    chooseQueue: 'People waiting. Choose:',
+    queueLine: (num, origin, dest, waiting) => `${num}. ${origin} -> ${dest}: ${waiting}`,
+    noQueues: 'Nobody is waiting that day. You can announce a normal trip.',
+    confirmQueueRequest: (lines, waiting) =>
+      `Ask the station for this queue?\n${lines}\n${waiting} waiting\n1. Confirm\n2. Stop`,
+    queueRequested: (lines) =>
+      `Request sent to the station operator.\n${lines}\nThe trip starts only after approval.`,
+    chooseQueueRequest: 'Your requests. Choose one to cancel:',
+    noQueueRequests: 'You have no coming queue requests.',
+    queueRequestStatuses: {
+      Pending: 'Waiting',
+      Approved: 'Approved',
+      Rejected: 'Rejected',
+      Cancelled: 'Cancelled',
+      Expired: 'No answer',
+    },
+    confirmQueueCancel: (line) => `Cancel this request?\n${line}\n1. Yes, cancel\n2. No`,
+    queueRequestCancelled: 'Your request was cancelled.',
     passengerWebHint: 'Passenger booking via *842# is handled by the Passenger gateway module.',
     more: 'More',
     back: 'Back',
@@ -205,10 +241,15 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
     tripCancelled: ({ status, notificationsSent }) =>
       `Trip updated: ${USSD_STRINGS.EN.tripStatuses[status] ?? status}.\nBooked passengers notified via SMS (${notificationsSent} sent).`,
     errors: {
+      QUEUE_EMPTY: 'Nobody is waiting on this route that day. Announce a normal trip instead.',
+      QUEUE_REQUEST_OVERLAP: 'You already asked for another queue at that time.',
+      QUEUE_REQUEST_CLOSED: 'This request can no longer be changed.',
       LICENSE_EXPIRED:
         'Driving license has expired. Renew via Station Operator before announcing a trip.',
       LICENSE_EXPIRES_BEFORE_DEPARTURE:
         'Driving license expires before the planned departure. Renew via Station Operator before announcing a trip.',
+      ROUTE_NOT_ASSIGNED: 'No route is registered for you. Visit a Station Operator.',
+      ROUTE_NOT_ALLOWED: 'You can only use the route you are registered on.',
       PERMIT_EXPIRED:
         'Vehicle operating permit has expired. Renew via Station Operator before announcing a trip.',
       PERMIT_EXPIRES_BEFORE_DEPARTURE:
@@ -231,7 +272,7 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
     mainMenu:
       'ሳፋር (*842#)\n1. ጉዞ ፈልግና ያዝ\n2. ትኬት አረጋግጥ\n3. የተያዘ መቀመጫ ሰርዝ\n4. የአሽከርካሪ ምናሌ',
     driverMenu:
-      'የሳፋር አሽከርካሪ ምናሌ\n1. የመንገደኞች ፍላጎት እይ\n2. የታቀደ ጉዞ አሳውቅ\n3. ጉዞዎቼ እና APR\n4. መዘግየት / መሰረዝ አሳውቅ',
+      'የሳፋር አሽከርካሪ ምናሌ\n1. የመንገደኞች ፍላጎት እይ\n2. የታቀደ ጉዞ አሳውቅ\n3. ጉዞዎቼ እና APR\n4. መዘግየት / መሰረዝ አሳውቅ\n5. ወረፋ ውሰድ',
     driverNotRegistered:
       'ስልክዎ እንደ ሳፋር አሽከርካሪ አልተመዘገበም። እባክዎ በመታወቂያዎ ጣቢያ ይመዝገቡ።',
     noActiveTrips: 'ንቁ ጉዞዎች አልተገኙም።',
@@ -259,6 +300,25 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
     chooseCancelReason: 'ለምን ይሰረዛል?\n1. የተሽከርካሪ ችግር\n2. መንገድ / የአየር ሁኔታ\n3. መንዳት አልችልም',
     confirmCancel: (route, when, booked) =>
       `${route} ${when} ይሰረዝ? ${booked} የያዙ አሉ።\n1. አዎ፣ ሰርዝ\n2. አይ`,
+    chooseQueueAction: 'ወረፋዎች:\n1. ወረፋ ለመውሰድ ጠይቅ\n2. ጥያቄዎቼ',
+    chooseQueue: 'የሚጠብቁ ሰዎች። ይምረጡ:',
+    queueLine: (num, origin, dest, waiting) => `${num}. ${origin} -> ${dest}: ${waiting}`,
+    noQueues: 'በዚያ ቀን የሚጠብቅ ሰው የለም። መደበኛ ጉዞ ማሳወቅ ይችላሉ።',
+    confirmQueueRequest: (lines, waiting) =>
+      `ይህን ወረፋ ጣቢያውን ይጠይቁ?\n${lines}\n${waiting} ይጠብቃሉ\n1. አረጋግጥ\n2. አቁም`,
+    queueRequested: (lines) =>
+      `ጥያቄዎ ለጣቢያ ኦፕሬተር ተልኳል።\n${lines}\nጉዞው የሚጀምረው ከጸደቀ በኋላ ብቻ ነው።`,
+    chooseQueueRequest: 'ጥያቄዎችዎ። ለመሰረዝ ይምረጡ:',
+    noQueueRequests: 'የሚመጣ የወረፋ ጥያቄ የለዎትም።',
+    queueRequestStatuses: {
+      Pending: 'በመጠበቅ ላይ',
+      Approved: 'የጸደቀ',
+      Rejected: 'ውድቅ የተደረገ',
+      Cancelled: 'የተሰረዘ',
+      Expired: 'መልስ አልተሰጠም',
+    },
+    confirmQueueCancel: (line) => `ይህ ጥያቄ ይሰረዝ?\n${line}\n1. አዎ፣ ሰርዝ\n2. አይ`,
+    queueRequestCancelled: 'ጥያቄዎ ተሰርዟል።',
     passengerWebHint: 'የመንገደኞች ምናሌ በተሳፋሪ አገልግሎት በኩል ይሰራል።',
     more: 'ተጨማሪ',
     back: 'ተመለስ',
@@ -290,10 +350,15 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
     tripCancelled: ({ status, notificationsSent }) =>
       `ጉዞው ተዘምኗል: ${USSD_STRINGS.AM.tripStatuses[status] ?? status}።\nትኬት የያዙ መንገደኞች በኤስኤምኤስ እንዲያውቁ ተደርጓል (${notificationsSent} ተልኳል)።`,
     errors: {
+      QUEUE_EMPTY: 'በዚያ ቀን በዚህ መስመር የሚጠብቅ ሰው የለም። መደበኛ ጉዞ ያሳውቁ።',
+      QUEUE_REQUEST_OVERLAP: 'በዚያ ሰዓት ሌላ ወረፋ አስቀድመው ጠይቀዋል።',
+      QUEUE_REQUEST_CLOSED: 'ይህ ጥያቄ ከእንግዲህ ሊቀየር አይችልም።',
       LICENSE_EXPIRED:
         'የመንጃ ፈቃድዎ ጊዜው አልፎበታል። ጉዞ ከማሳወቅዎ በፊት በጣቢያ ኦፕሬተር በኩል ያሳድሱ።',
       LICENSE_EXPIRES_BEFORE_DEPARTURE:
         'የመንጃ ፈቃድዎ ከታቀደው የመነሻ ሰዓት በፊት ጊዜው ያልፋል። ጉዞ ከማሳወቅዎ በፊት በጣቢያ ኦፕሬተር በኩል ያሳድሱ።',
+      ROUTE_NOT_ASSIGNED: 'የተመዘገበ መስመር የለዎትም። እባክዎ የጣቢያ ኦፕሬተርን ያነጋግሩ።',
+      ROUTE_NOT_ALLOWED: 'በተመዘገቡበት መስመር ላይ ብቻ መሥራት ይችላሉ።',
       PERMIT_EXPIRED:
         'የተሽከርካሪው የስራ ፈቃድ ጊዜው አልፎበታል። ጉዞ ከማሳወቅዎ በፊት በጣቢያ ኦፕሬተር በኩል ያሳድሱ።',
       PERMIT_EXPIRES_BEFORE_DEPARTURE:
@@ -316,7 +381,7 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
     mainMenu:
       'Safar (*842#)\n1. Imala Barbaadi\n2. Tikkeettii Mirkaneessi\n3. Qabannaa Haqi\n4. Baafata Konkolaachisaa',
     driverMenu:
-      'Baafata Konkolaachisaa Safar\n1. Fedhii Imaltootaa Ilaali\n2. Imala Beeksisi\n3. Imala Koo & APR\n4. Turtii / Haquu Gabaasi',
+      'Baafata Konkolaachisaa Safar\n1. Fedhii Imaltootaa Ilaali\n2. Imala Beeksisi\n3. Imala Koo & APR\n4. Turtii / Haquu Gabaasi\n5. Hiriira Fudhadhu',
     driverNotRegistered:
       "Bilbilli keessan akka konkolaachisaa Safar hin galmoofne. Waraqaa eenyummaatiin buufata dhaqaa.",
     noActiveTrips: 'Imalli hojiirra jiru hin argamne.',
@@ -344,6 +409,25 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
     chooseCancelReason: "Maaliif haqama?\n1. Rakkoo konkolaataa\n2. Karaa / haala qilleensaa\n3. Oofuu hin danda'u",
     confirmCancel: (route, when, booked) =>
       `${route} ${when} haquu? ${booked} qabataniiru.\n1. Eeyyee, haqi\n2. Lakki`,
+    chooseQueueAction: 'Hiriira:\n1. Hiriira fudhachuuf gaafadhu\n2. Gaaffiiwwan koo',
+    chooseQueue: 'Namoota eeggatan. Filadhu:',
+    queueLine: (num, origin, dest, waiting) => `${num}. ${origin} -> ${dest}: ${waiting}`,
+    noQueues: "Guyyaa sana namni eeggatu hin jiru. Imala idilee beeksisuu dandeessu.",
+    confirmQueueRequest: (lines, waiting) =>
+      `Hiriira kana buufata gaafachuu?\n${lines}\n${waiting} eeggatu\n1. Mirkaneessi\n2. Dhaabi`,
+    queueRequested: (lines) =>
+      `Gaaffiin keessan opareetara buufataatiif ergameera.\n${lines}\nImalli kan jalqabu erga mirkanaa'ee booda qofa.`,
+    chooseQueueRequest: 'Gaaffiiwwan keessan. Haquuf filadhu:',
+    noQueueRequests: 'Gaaffii hiriiraa dhufu hin qabdan.',
+    queueRequestStatuses: {
+      Pending: 'Eegaa jira',
+      Approved: "Mirkanaa'e",
+      Rejected: 'Didame',
+      Cancelled: 'Haqame',
+      Expired: 'Deebiin hin jiru',
+    },
+    confirmQueueCancel: (line) => `Gaaffiin kun haqamuu?\n${line}\n1. Eeyyee, haqi\n2. Lakki`,
+    queueRequestCancelled: 'Gaaffiin keessan haqameera.',
     passengerWebHint: 'Tajaajilli imalaa karaa kutaa imalaatiin hojjeta.',
     more: 'Dabalata',
     back: "Deebi'i",
@@ -376,10 +460,15 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
     tripCancelled: ({ status, notificationsSent }) =>
       `Imalli fooyya'eera: ${USSD_STRINGS.AO.tripStatuses[status] ?? status}.\nImaltoonni tikkeettii qaban SMS dhaan beeksifamaniiru (${notificationsSent} ergameera).`,
     errors: {
+      QUEUE_EMPTY: 'Guyyaa sana sarara kana irratti namni eeggatu hin jiru. Imala idilee beeksisaa.',
+      QUEUE_REQUEST_OVERLAP: "Sa'aatii sanaaf hiriira biraa duraan gaafattaniittu.",
+      QUEUE_REQUEST_CLOSED: "Gaaffiin kun kana booda jijjiiramuu hin danda'u.",
       LICENSE_EXPIRED:
         'Hayyamni konkolaachisummaa keessan yeroon isaa darbeera. Imala beeksisuun dura hojjetaa buufataan haaromsaa.',
       LICENSE_EXPIRES_BEFORE_DEPARTURE:
         "Hayyamni konkolaachisummaa keessan yeroo ka'umsaa karoorfame dura yeroon isaa ni darba. Imala beeksisuun dura hojjetaa buufataan haaromsaa.",
+      ROUTE_NOT_ASSIGNED: 'Sararri isiniif galmaa\'e hin jiru. Opareetara buufataa qunnamaa.',
+      ROUTE_NOT_ALLOWED: 'Sarara irratti galmooftan qofa irratti hojjechuu dandeessu.',
       PERMIT_EXPIRED:
         'Hayyamni hojii konkolaataa yeroon isaa darbeera. Imala beeksisuun dura hojjetaa buufataan haaromsaa.',
       PERMIT_EXPIRES_BEFORE_DEPARTURE:
@@ -407,13 +496,20 @@ export function translateKnownUssdError(err: unknown, lang: LanguageCode): strin
   switch (err.code) {
     case 'LICENSE_EXPIRED':
     case 'LICENSE_EXPIRES_BEFORE_DEPARTURE':
+    case 'ROUTE_NOT_ASSIGNED':
+    case 'ROUTE_NOT_ALLOWED':
     case 'PERMIT_EXPIRED':
     case 'PERMIT_EXPIRES_BEFORE_DEPARTURE':
     case 'INVALID_TRIP_STATE':
     case 'ROUTE_NOT_FOUND':
     case 'DRIVER_INACTIVE':
     case 'RETURN_ROUTE_NOT_FOUND':
+    case 'QUEUE_EMPTY':
+    case 'QUEUE_REQUEST_OVERLAP':
+    case 'QUEUE_REQUEST_CLOSED':
       return t.errors[err.code];
+    case 'QUEUE_REQUEST_EXPIRED':
+      return t.errors.QUEUE_REQUEST_CLOSED;
     case 'TRIP_OVERLAP': {
       const details =
         typeof err.details === 'object' && err.details !== null

@@ -232,6 +232,7 @@ async function createDriverWithTrip(
     licenseNo: `LIC-${tag}`,
     licenseExpiry: new Date(now.getTime() + 86_400_000 * 30),
     registeredByOperatorId: operator.id,
+    assignedRouteId: route.id,
     updatedAt: now,
   });
   ids.driverIds.push(driver.id);

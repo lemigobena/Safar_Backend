@@ -3,6 +3,7 @@ import { db } from '../../config/db.js';
 import { signAccessToken, signQrTicket, verifyQrTicket } from '../../utils/jwt.js';
 import type { SignedQrResult } from '../../utils/jwt.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
+import { publishDemandChanged } from '../../realtime/liveEvents.js';
 import { logAudit } from '../audit/audit.service.js';
 import { toSafePassenger } from '../auth/auth.service.js';
 import type {
@@ -498,7 +499,7 @@ export async function createPassengerTripRequest(
     );
   }
 
-  return db.transaction(async (tx) => {
+  const request = await db.transaction(async (tx) => {
     const route = await tx.orm.public.Route.where({ id: input.routeId })
       .include('originStation')
       .include('destinationStation')
@@ -552,6 +553,8 @@ export async function createPassengerTripRequest(
       createdAt: created.createdAt.toISOString(),
     };
   });
+  publishDemandChanged(request.routeId);
+  return request;
 }
 
 export async function listPassengerTripRequests(passengerId: string) {

@@ -48,6 +48,21 @@ enum ApprovalDecision {
   Rejected
 }
 
+enum QueueRequestStatus {
+  Pending
+  Approved
+  Rejected
+  Cancelled
+}
+
+enum VehicleType {
+  MinibusStandard
+  MinibusHighRoof
+  MinibusCoaster
+  Bus
+  Car
+}
+
 enum VehicleCapabilityStatus {
   passed
   pending
@@ -100,12 +115,16 @@ model Driver {
   licenseExpiry          DateTime
   registeredByOperatorId String
   registeredByOperator   StationOperator    @relation(fields: [registeredByOperatorId], references: [id])
+  /// The one route this driver is registered on, driven in both directions.
+  assignedRouteId        String?
+  assignedRoute          Route?             @relation(fields: [assignedRouteId], references: [id])
   createdAt              DateTime           @default(now())
   updatedAt              temporal.UpdatedAt
 
   vehicles               Vehicle[]
   trips                  Trip[]
   settlements            DriverSettlement[]
+  queueRequests         QueueRequest[]
 }
 
 model StationOperator {
@@ -129,6 +148,7 @@ model StationOperator {
   approvals             Approval[]
   walkInPayments        Payment[]
   driverSettlements     DriverSettlement[]
+  queueRequestDecisions QueueRequest[]
 }
 
 model StationManager {
@@ -240,6 +260,7 @@ model Station {
   originRoutes      Route[]           @relation("OriginStation")
   destinationRoutes Route[]           @relation("DestinationStation")
   trips             Trip[]
+  queueRequests QueueRequest[]
 }
 
 model Route {
@@ -259,14 +280,19 @@ model Route {
 
   trips                Trip[]
   tripRequests         TripRequest[]
+  assignedDrivers      Driver[]
 
   @@unique([originStationId, destinationStationId])
+  queueRequests QueueRequest[]
 }
 
 model Vehicle {
   id               String                  @id @onCreate(uuid())
   plateNo          String                  @unique
+  vehicleType      VehicleType?
   seatCapacity     Int
+  /// Passenger seats per row, front to back, e.g. "0+2/2+1/2+1/2+1/4".
+  seatLayout       String?
   permitExpiry     DateTime
   capabilityStatus VehicleCapabilityStatus @default(pending)
   suspensionReason String?
@@ -277,6 +303,7 @@ model Vehicle {
   updatedAt        temporal.UpdatedAt
 
   trips            Trip[]
+  queueRequests    QueueRequest[]
 }
 
 model Trip {
@@ -303,6 +330,7 @@ model Trip {
   approval          Approval?
   settlements       DriverSettlement[]
   flags             TripFlag[]
+  queueRequest      QueueRequest?
 }
 
 model TripFlag {
@@ -331,6 +359,32 @@ model TripRequest {
   seatsRequested Int            @default(1)
   channel        BookingChannel
   createdAt      DateTime       @default(now())
+}
+
+// A driver asks the departure station to let them serve the people waiting on a route.
+// It only becomes a Trip once an operator approves it.
+model QueueRequest {
+  id                  String             @id @onCreate(uuid())
+  driverId            String
+  driver              Driver             @relation(fields: [driverId], references: [id])
+  vehicleId           String
+  vehicle             Vehicle            @relation(fields: [vehicleId], references: [id])
+  routeId             String
+  route               Route              @relation(fields: [routeId], references: [id])
+  stationId           String
+  station             Station            @relation(fields: [stationId], references: [id])
+  plannedDeparture    DateTime
+  waitingSeats        Int
+  channel             BookingChannel
+  status              QueueRequestStatus @default(Pending)
+  decidedByOperatorId String?
+  decidedByOperator   StationOperator?   @relation(fields: [decidedByOperatorId], references: [id])
+  decidedAt           DateTime?
+  rejectionReason     String?
+  tripId              String?            @unique
+  trip                Trip?              @relation(fields: [tripId], references: [id])
+  createdAt           DateTime           @default(now())
+  updatedAt           temporal.UpdatedAt
 }
 
 model Reservation {

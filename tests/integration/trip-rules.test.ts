@@ -299,6 +299,8 @@ async function createDriverAndVehicle(
     licenseNo: `LIC-${tag}`,
     licenseExpiry: opts?.licenseExpiry ?? defaultFuture,
     registeredByOperatorId: operatorId,
+    // The newest environment's route pair.
+    assignedRouteId: ids.routeIds.at(-2) ?? null,
     updatedAt: now,
   });
   ids.driverIds.push(driver.id);

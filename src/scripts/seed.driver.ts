@@ -5,6 +5,8 @@ import {
   getEthiopianDate,
   getEthiopianDayBounds,
 } from '../utils/ethiopianTime.js';
+import { splitFares } from '../utils/driverTax.js';
+import { USUAL_SEAT_LAYOUTS } from '../utils/seatLayout.js';
 
 async function findOrCreateRegion(name: string, code: string) {
   const existing = await db.orm.public.Region.where({ code }).first();
@@ -247,6 +249,7 @@ async function seedDriverDemo() {
       licenseNo: 'PSV-ETH-A-49201',
       licenseExpiry: nextYear,
       registeredByOperatorId: operator.id,
+      assignedRouteId: aaHawassa.id,
       updatedAt: now,
     });
   }
@@ -255,7 +258,9 @@ async function seedDriverDemo() {
   if (!vehicle) {
     vehicle = await db.orm.public.Vehicle.create({
       plateNo: 'ET-3-B4821',
+      vehicleType: 'MinibusHighRoof',
       seatCapacity: 15,
+      seatLayout: USUAL_SEAT_LAYOUTS.MinibusHighRoof ?? null,
       permitExpiry: nextYear,
       driverId: driver.id,
       updatedAt: now,
@@ -348,7 +353,7 @@ async function seedDriverDemo() {
       tripId: trip.id,
       driverId: driver.id,
       operatorId: operator.id,
-      amount: '1300.00',
+      amount: (splitFares(130000).driverCents / 100).toFixed(2),
       settledAt: now,
     });
   }

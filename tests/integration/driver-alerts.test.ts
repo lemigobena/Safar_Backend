@@ -209,6 +209,7 @@ async function seedFixture() {
     licenseNo: 'LIC-TEST-001',
     licenseExpiry: nextYear,
     registeredByOperatorId: operator.id,
+    assignedRouteId: outboundRoute.id,
     updatedAt: now,
   });
   const vehicle = await db.orm.public.Vehicle.create({
@@ -544,14 +545,14 @@ describe('Driver alerts endpoint (GET /api/drivers/alerts)', () => {
     });
   });
 
-  it('computes DEMAND_HIGH thresholds (9 -> none, 10 -> level 10, 25 -> level 20 with seats 25 and exact at), covers both directions, and ignores un-driven or stale routes', async () => {
+  it('computes DEMAND_HIGH thresholds (9 -> none, 10 -> level 10, 25 -> level 20 with seats 25 and exact at), covers both directions, and ignores every route but the registered one', async () => {
     const fx = await seedFixture();
     const now = new Date();
     const dayMs = 24 * 60 * 60_000;
     const todayStr = getEthiopianDate(now);
     const tomorrowStr = addDaysToEthiopianDate(todayStr, 1);
 
-    // Driver announces one recent trip on outboundRoute -> corridor is outboundRoute + returnRoute
+    // The driver is registered on outboundRoute -> corridor is outboundRoute + returnRoute
     await db.orm.public.Trip.create({
       routeId: fx.outboundRoute.id,
       stationId: fx.originStation.id,
@@ -563,7 +564,7 @@ describe('Driver alerts endpoint (GET /api/drivers/alerts)', () => {
       updatedAt: now,
     });
 
-    // Stale trip (31 days ago) on staleRoute -> must NOT qualify as driver's corridor
+    // An old trip on another route does not bring that route's demand
     await db.orm.public.Trip.create({
       routeId: fx.staleRoute.id,
       stationId: fx.thirdStation.id,

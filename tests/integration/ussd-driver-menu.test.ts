@@ -295,6 +295,12 @@ async function createRoute(
     updatedAt: new Date(),
   });
   ids.routeIds.push(route.id);
+  // Drivers made before the first route are registered on it.
+  if (ids.driverIds.length > 0) {
+    await db.orm.public.Driver.where((d) => d.id.in(ids.driverIds))
+      .where((d) => d.assignedRouteId.isNull())
+      .updateAll({ assignedRouteId: route.id });
+  }
   return route;
 }
 
@@ -323,6 +329,7 @@ async function createDriverAndVehicle(
     licenseNo: `LIC-${tag}`,
     licenseExpiry: opts?.licenseExpiry ?? defaultFuture,
     registeredByOperatorId: operatorId,
+    assignedRouteId: ids.routeIds[0] ?? null,
     updatedAt: now,
   });
   ids.driverIds.push(driver.id);
