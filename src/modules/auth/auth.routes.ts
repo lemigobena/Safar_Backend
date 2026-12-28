@@ -10,6 +10,7 @@ import {
   loginHandler,
   logoutHandler,
   meHandler,
+  regionalLoginHandler,
   updateLanguageHandler,
 } from './auth.controller.js';
 import {
@@ -17,6 +18,7 @@ import {
   developerLoginSchema,
   loginSchema,
   phoneLoginSchema,
+  regionalLoginSchema,
   updateLanguageSchema,
 } from './auth.schema.js';
 
@@ -29,6 +31,12 @@ router.post(
   authRateLimiter,
   validate({ body: developerLoginSchema }),
   developerLoginHandler,
+);
+router.post(
+  '/regional/login',
+  loginRateLimit,
+  validate({ body: regionalLoginSchema }),
+  regionalLoginHandler,
 );
 router.post(
   '/driver/change-pin',

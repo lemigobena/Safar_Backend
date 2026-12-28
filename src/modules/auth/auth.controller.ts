@@ -6,6 +6,7 @@ import type {
   DeveloperLoginInput,
   LoginInput,
   PhoneLoginInput,
+  RegionalLoginInput,
   UpdateLanguageInput,
 } from './auth.schema.js';
 import {
@@ -13,9 +14,11 @@ import {
   getAuthenticatedDeveloperProfile,
   getAuthenticatedDriverProfile,
   getAuthenticatedPassengerProfile,
+  getAuthenticatedRegionalManagerProfile,
   loginByRole,
   loginDeveloper,
   loginDriver,
+  loginRegionalManager,
   loginStationOperator,
   updateAuthenticatedLanguage,
 } from './auth.service.js';
@@ -43,6 +46,12 @@ export const developerLoginHandler: RequestHandler = async (req, res) => {
   sendSuccess(res, result, 200);
 };
 
+export const regionalLoginHandler: RequestHandler = async (req, res) => {
+  const input = (req.validated?.body ?? req.body) as RegionalLoginInput;
+  const result = await loginRegionalManager(input);
+  sendSuccess(res, result, 200);
+};
+
 export const meHandler: RequestHandler = async (req, res) => {
   if (!req.user) {
     throw Errors.unauthorized();
@@ -62,6 +71,12 @@ export const meHandler: RequestHandler = async (req, res) => {
 
   if (req.user.role === 'DEVELOPER') {
     const profile = await getAuthenticatedDeveloperProfile(req.user.id);
+    sendSuccess(res, { role: req.user.role, user: profile }, 200);
+    return;
+  }
+
+  if (req.user.role === 'REGIONAL_MANAGER') {
+    const profile = await getAuthenticatedRegionalManagerProfile(req.user.id);
     sendSuccess(res, { role: req.user.role, user: profile }, 200);
     return;
   }
