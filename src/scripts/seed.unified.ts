@@ -6,6 +6,7 @@ import {
   getEthiopianDate,
   getEthiopianDayBounds,
 } from '../utils/ethiopianTime.js';
+import { splitFares } from '../utils/driverTax.js';
 import { USUAL_SEAT_LAYOUTS } from '../utils/seatLayout.js';
 
 const REGIONS = [
@@ -730,7 +731,7 @@ async function run() {
         tripId: trip.id,
         driverId: fitaDrv.id,
         operatorId: abebeOp.id,
-        amount: '9750.00',
+        amount: (splitFares(975000).driverCents / 100).toFixed(2),
         settledAt: now,
       });
     });

@@ -1,5 +1,7 @@
 import { db } from '../../config/db.js';
+import { env } from '../../config/env.js';
 import type { Models } from '../../generated/prisma/contract.d.js';
+import { splitFares } from '../../utils/driverTax.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
 
 const SETTLEMENT_ACTIVE_TRIP_STATUSES: readonly Models.public_Trip['status'][] = [
@@ -28,6 +30,9 @@ export interface TripSettlementLedger {
   mobileMoneyEtb: number;
   walkInCashPax: number;
   walkInCashEtb: number;
+  taxPercent: number;
+  taxEtb: number;
+  /** What the driver receives: the fares after tax. */
   netDriverPayoutEtb: number;
   cashHandoverEtb: number;
   settledTotalEtb: number;
@@ -123,7 +128,7 @@ function buildTripSettlementLedger(trip: {
   }
 
   const grossFaresCents = mobileMoneyCents + walkInCashCents;
-  const netDriverPayoutCents = grossFaresCents;
+  const { taxCents, driverCents: netDriverPayoutCents } = splitFares(grossFaresCents);
   const cashHandoverCents = walkInCashCents;
 
   let settledTotalCents = 0;
@@ -166,6 +171,8 @@ function buildTripSettlementLedger(trip: {
     mobileMoneyEtb: fromCents(mobileMoneyCents),
     walkInCashPax,
     walkInCashEtb: fromCents(walkInCashCents),
+    taxPercent: env.DRIVER_TAX_PERCENT,
+    taxEtb: fromCents(taxCents),
     netDriverPayoutEtb: fromCents(netDriverPayoutCents),
     cashHandoverEtb: fromCents(cashHandoverCents),
     settledTotalEtb: fromCents(settledTotalCents),
@@ -211,6 +218,8 @@ export async function getDriverSettlements(driverId: string) {
     }
   }
 
+  let totalGrossCents = 0;
+  let totalTaxCents = 0;
   let totalNetPayoutCents = 0;
   let totalSettledCents = 0;
   let totalOutstandingCents = 0;
@@ -219,6 +228,8 @@ export async function getDriverSettlements(driverId: string) {
   let pendingTripsCount = 0;
 
   for (const item of settlements) {
+    totalGrossCents += toCents(item.grossFaresEtb);
+    totalTaxCents += toCents(item.taxEtb);
     totalNetPayoutCents += toCents(item.netDriverPayoutEtb);
     totalSettledCents += toCents(item.settledTotalEtb);
     totalOutstandingCents += toCents(item.outstandingEtb);
@@ -233,6 +244,8 @@ export async function getDriverSettlements(driverId: string) {
 
   return {
     summary: {
+      totalGrossEtb: fromCents(totalGrossCents),
+      totalTaxEtb: fromCents(totalTaxCents),
       totalNetPayoutEtb: fromCents(totalNetPayoutCents),
       totalSettledEtb: fromCents(totalSettledCents),
       totalOutstandingEtb: fromCents(totalOutstandingCents),

@@ -386,10 +386,13 @@ describe('Driver settlement figures', () => {
     assert.equal(ledger['walkInCashPax'], 1);
     assert.equal(ledger['walkInCashEtb'], 300.15);
     assert.equal(ledger['grossFaresEtb'], 1230.9);
-    assert.equal(ledger['netDriverPayoutEtb'], 1230.9);
+    // 15% of 1230.90 is 184.635, rounded once on the total.
+    assert.equal(ledger['taxPercent'], 15);
+    assert.equal(ledger['taxEtb'], 184.64);
+    assert.equal(ledger['netDriverPayoutEtb'], 1046.26);
     assert.equal(ledger['cashHandoverEtb'], 300.15);
     assert.equal(ledger['settledTotalEtb'], 0);
-    assert.equal(ledger['outstandingEtb'], 1230.9);
+    assert.equal(ledger['outstandingEtb'], 1046.26);
     assert.equal(ledger['settlementStatus'], 'PENDING');
     assert.equal(ledger['settlement'], null);
   });
@@ -437,14 +440,14 @@ describe('Driver settlement figures', () => {
       return trip;
     };
 
-    // Trip A: no settlement (PENDING), net payout = 300.30
+    // Trip A: no settlement (PENDING), fares 300.30 - tax 45.05 = 255.25
     const tripPending = await makePaidTrip({
       offsetHours: 1,
       status: 'Approved',
       amounts: [{ amount: '300.30', method: 'MobileMoney', code: 'PA-1' }],
     });
 
-    // Trip B: partial settlement (PARTIAL), net payout = 450.55, settled = 150.25 -> outstanding = 300.30
+    // Trip B: partial settlement (PARTIAL), fares 450.55 - tax 67.58 = 382.97, settled = 150.25 -> outstanding = 232.72
     const tripPartial = await makePaidTrip({
       offsetHours: 2,
       status: 'Departed',
@@ -458,7 +461,7 @@ describe('Driver settlement figures', () => {
       settledAt: new Date(now.getTime() - 10_000),
     });
 
-    // Trip C: two part settlements with cents (100.10 + 200.20 = 300.30) completing net payout
+    // Trip C: two part settlements with cents (100.10 + 155.15 = 255.25) completing the payout after tax
     const tripSettled = await makePaidTrip({
       offsetHours: 3,
       status: 'Arrived',
@@ -478,7 +481,7 @@ describe('Driver settlement figures', () => {
       tripId: tripSettled.id,
       driverId: fx.driver.id,
       operatorId: fx.operator.id,
-      amount: '200.20',
+      amount: '155.15',
       settledAt: new Date(now.getTime() - 5_000),
     });
 
@@ -517,6 +520,8 @@ describe('Driver settlement figures', () => {
       success: boolean;
       data: {
         summary: {
+          totalGrossEtb: number;
+          totalTaxEtb: number;
           totalNetPayoutEtb: number;
           totalSettledEtb: number;
           totalOutstandingEtb: number;
@@ -552,7 +557,7 @@ describe('Driver settlement figures', () => {
     assert.ok(pendingRow);
     assert.equal(pendingRow.settlementStatus, 'PENDING');
     assert.equal(pendingRow.settledTotalEtb, 0);
-    assert.equal(pendingRow.outstandingEtb, 300.3);
+    assert.equal(pendingRow.outstandingEtb, 255.25);
     assert.equal(pendingRow.settlement, null);
     assert.equal(pendingRow.isApproved, true);
 
@@ -561,17 +566,17 @@ describe('Driver settlement figures', () => {
     assert.equal(partialRow.settlementStatus, 'PARTIAL');
     assert.equal(partialRow.settledTotalEtb, 150.25);
     assert.equal(partialRow.isApproved, false);
-    assert.equal(partialRow.outstandingEtb, 300.3);
+    assert.equal(partialRow.outstandingEtb, 232.72);
     assert.equal(partialRow.settlement?.id, partialSettlement.id);
     assert.equal(partialRow.settlement?.settledAmountEtb, 150.25);
 
     const settledRow = byTripId.get(tripSettled.id);
     assert.ok(settledRow);
     assert.equal(settledRow.settlementStatus, 'SETTLED');
-    assert.equal(settledRow.settledTotalEtb, 300.3);
+    assert.equal(settledRow.settledTotalEtb, 255.25);
     assert.equal(settledRow.outstandingEtb, 0);
     assert.equal(settledRow.settlement?.id, secondPart.id);
-    assert.equal(settledRow.settlement?.settledAmountEtb, 200.2);
+    assert.equal(settledRow.settlement?.settledAmountEtb, 155.15);
     assert.equal(settledRow.settlement?.verifiedByOperatorName, 'Olit Operator');
     assert.deepEqual(pendingRow.payments, []);
     assert.deepEqual(partialRow.payments.map((p) => p.amountEtb), [150.25]);
@@ -580,12 +585,14 @@ describe('Driver settlement figures', () => {
     assert.equal(settledRow.payments[0]?.id, secondPart.id);
     assert.equal(
       Math.round(settledRow.payments.reduce((sum, p) => sum + p.amountEtb * 100, 0)),
-      30030,
+      25525,
     );
 
-    assert.equal(summary.totalNetPayoutEtb, 1051.15);
-    assert.equal(summary.totalSettledEtb, 450.55);
-    assert.equal(summary.totalOutstandingEtb, 600.6);
+    assert.equal(summary.totalGrossEtb, 1051.15);
+    assert.equal(summary.totalTaxEtb, 157.68);
+    assert.equal(summary.totalNetPayoutEtb, 893.47);
+    assert.equal(summary.totalSettledEtb, 405.5);
+    assert.equal(summary.totalOutstandingEtb, 487.97);
     assert.equal(summary.settledTripsCount, 1);
     assert.equal(summary.partialTripsCount, 1);
     assert.equal(summary.pendingTripsCount, 1);
@@ -647,7 +654,7 @@ describe('Driver settlement figures', () => {
     }>(`/api/drivers/trips/${trip.id}/settlement`, fx.token);
 
     assert.equal(singleRes.status, 200);
-    assert.equal(singleRes.body.data.settlement.netDriverPayoutEtb, 200);
+    assert.equal(singleRes.body.data.settlement.netDriverPayoutEtb, 170);
     assert.equal(singleRes.body.data.settlement.settledTotalEtb, 250);
     assert.equal(singleRes.body.data.settlement.outstandingEtb, 0);
     assert.equal(singleRes.body.data.settlement.settlementStatus, 'SETTLED');
