@@ -13,6 +13,7 @@ import developersRoutes from './modules/developers/developers.routes.js';
 import driversRoutes from './modules/drivers/drivers.routes.js';
 import passengersRoutes from './modules/passengers/passengers.routes.js';
 import paymentsRoutes from './modules/payments/payments.routes.js';
+import { regionalManagersRouter } from './modules/regional-managers/regional-managers.routes.js';
 import { reportsRouter } from './modules/reports/reports.routes.js';
 import reservationsRoutes from './modules/reservations/reservations.routes.js';
 import { stationManagersRouter } from './modules/station-managers/station-managers.routes.js';
@@ -83,6 +84,7 @@ export function createApp() {
   app.use('/api/payments', paymentsRoutes);
   app.use('/api/ussd', ussdRoutes);
   app.use('/api/vehicles', vehiclesRoutes);
+  app.use('/api/regional-managers', regionalManagersRouter);
   app.use('/api/station-managers', stationManagersRouter);
   app.use('/api/station-operators', stationOperatorsRouter);
   app.use('/api/approvals', approvalsRouter);

@@ -39,6 +39,14 @@ export const developerLoginSchema = z
   })
   .strict();
 
+export const regionalLoginSchema = z
+  .object({
+    identifier: z.string().trim().min(3, 'Email or phone number is required'),
+    password: z.string().min(1, 'Password is required'),
+    channel: z.enum(['Web']).optional().default('Web'),
+  })
+  .strict();
+
 export const updateLanguageSchema = z
   .object({
     preferredLang: languageCodeSchema,
@@ -56,6 +64,7 @@ export const changePinSchema = z
 
 export type ChangePinInput = z.infer<typeof changePinSchema>;
 export type DeveloperLoginInput = z.infer<typeof developerLoginSchema>;
+export type RegionalLoginInput = z.infer<typeof regionalLoginSchema>;
 export type PhoneLoginInput = z.infer<typeof phoneLoginSchema>;
 export type StationLoginInput = z.infer<typeof stationLoginSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
