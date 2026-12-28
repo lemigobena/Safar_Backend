@@ -282,7 +282,7 @@ describe('Registered route, minibus seats and live messages', () => {
     }
   });
 
-  it('tells about new waiting people on the own route only', async () => {
+  it('tells about new waiting people on the own route only, and about a sent queue request', async () => {
     const live = await listen(driver);
     try {
       await live.waitFor('event: ready');
@@ -298,6 +298,13 @@ describe('Registered route, minibus seats and live messages', () => {
         `{"type":"demand","routeId":"${fx.returnRouteId}"}`,
       );
       assert.ok(!received.includes(otherRouteId));
+
+      const sent = await apiRequest(fx.baseUrl, 'POST', '/api/queue-requests', {
+        token: driver,
+        body: { routeId: fx.returnRouteId, vehicleId: fx.vehicleId, plannedDeparture: ethiopianDateHourToInstant(tomorrow, 23).toISOString() },
+      });
+      assert.equal(sent.status, 201);
+      await live.waitFor('{"type":"queue-request"');
     } finally {
       live.close();
     }

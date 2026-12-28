@@ -207,6 +207,7 @@ export async function createQueueRequest(
     return row;
   });
 
+  publishToDriver(driverId, { type: 'queue-request', requestId: created.id });
   return getView(created.id, now);
 }
 
