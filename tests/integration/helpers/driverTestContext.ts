@@ -174,6 +174,7 @@ export async function createDriverTestFixtures(): Promise<DriverTestFixtures> {
     licenseNo: `LIC-${tag}-1`,
     licenseExpiry: nextYear,
     registeredByOperatorId: operator.id,
+    assignedRouteId: outboundRoute.id,
     updatedAt: now,
   });
 
@@ -187,6 +188,7 @@ export async function createDriverTestFixtures(): Promise<DriverTestFixtures> {
     licenseNo: `LIC-${tag}-2`,
     licenseExpiry: lastMonth,
     registeredByOperatorId: operator.id,
+    assignedRouteId: outboundRoute.id,
     updatedAt: now,
   });
 

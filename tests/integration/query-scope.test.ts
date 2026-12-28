@@ -187,6 +187,7 @@ async function seedFixture() {
     preferredLang: 'EN',
     nationalId: 'NID-SCOPE-001',
     licenseNo: 'LIC-SCOPE-001',
+    assignedRouteId: routeOut.id,
     licenseExpiry: nextYear,
     registeredByOperatorId: operator.id,
     updatedAt: now,
@@ -198,6 +199,7 @@ async function seedFixture() {
     preferredLang: 'EN',
     nationalId: 'NID-SCOPE-002',
     licenseNo: 'LIC-SCOPE-002',
+    assignedRouteId: routeOtherOut.id,
     licenseExpiry: nextYear,
     registeredByOperatorId: operator.id,
     updatedAt: now,
@@ -530,7 +532,7 @@ describe('Query scope for demand and trip list', () => {
       fx.token,
     );
     assert.equal(allRes.status, 200);
-    assert.equal(allRes.body.data.corridors.length, 2);
+    assert.equal(allRes.body.data.corridors.length, 1, 'only the registered route');
 
     const hawassaCorridor = allRes.body.data.corridors.find(
       (c) => c.outbound.routeId === fx.routeOut.id || c.returnDirection.routeId === fx.routeOut.id,
@@ -551,13 +553,11 @@ describe('Query scope for demand and trip list', () => {
     assert.equal(retDir.requestedSeats, 4);
     assert.equal(retDir.totalWaiting, 4);
 
-    const adamaCorridor = allRes.body.data.corridors.find(
-      (c) =>
-        c.outbound.routeId === fx.routeOtherOut.id ||
-        c.returnDirection.routeId === fx.routeOtherOut.id,
+    const otherRes = await getJson(
+      `/api/drivers/demand?date=${targetDate}&routeId=${fx.routeOtherOut.id}`,
+      fx.token,
     );
-    assert.ok(adamaCorridor);
-    assert.equal(adamaCorridor.totalWaiting, 8);
+    assert.equal(otherRes.status, 403);
 
     // B. With routeId only -> only selected route + reverse
     const routeRes = await getJson<DemandResponse>(
@@ -592,12 +592,6 @@ describe('Query scope for demand and trip list', () => {
     assert.equal(winOut.reservedSeats, 3);
     assert.equal(winOut.requestedSeats, 2);
     assert.equal(winRet.requestedSeats, 4);
-    const winAdama = winRes.body.data.corridors.find(
-      (c) =>
-        c.outbound.routeId === fx.routeOtherOut.id ||
-        c.returnDirection.routeId === fx.routeOtherOut.id,
-    )!;
-    assert.equal(winAdama.totalWaiting, 0);
 
     // D. With routeId and window=22-24
     const bothRes = await getJson<DemandResponse>(

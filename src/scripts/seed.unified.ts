@@ -6,6 +6,7 @@ import {
   getEthiopianDate,
   getEthiopianDayBounds,
 } from '../utils/ethiopianTime.js';
+import { USUAL_SEAT_LAYOUTS } from '../utils/seatLayout.js';
 
 const REGIONS = [
   { code: 'AA', name: 'Addis Ababa' },
@@ -482,6 +483,40 @@ async function run() {
   const rMercatoBahirDar = await ensureRoute(mercato.id, bahirDar.id, '980', 560, 6);
   const rBahirDarMercato = await ensureRoute(bahirDar.id, mercato.id, '980', 560, 6);
 
+  // Drivers and vehicles registered before these fields existed get them once; later
+  // changes made by a Station Operator are kept.
+  const driverRoutes: Array<[string, string]> = [
+    ['+251911234567', rMercatoHawassa.id],
+    ['+251922987654', rMercatoBahirDar.id],
+    ['+251933456789', rMercatoHawassa.id],
+    ['+251911882210', rAdamaShashemene.id],
+    ['+251911482910', rMercatoHawassa.id],
+  ];
+  const assignMissingRoutes = async () => {
+    for (const [phone, routeId] of driverRoutes) {
+      const driver = await db.orm.public.Driver.where({ phone }).first();
+      if (driver && !driver.assignedRouteId) {
+        await db.orm.public.Driver.where({ id: driver.id }).update({
+          assignedRouteId: routeId,
+          updatedAt: now,
+        });
+      }
+    }
+  };
+  const describeVehicles = async () => {
+    for (const vehicle of await db.orm.public.Vehicle.all()) {
+      if (vehicle.vehicleType) continue;
+      const type =
+        vehicle.seatCapacity === 15 ? 'MinibusHighRoof' : vehicle.seatCapacity > 30 ? 'Bus' : null;
+      if (!type) continue;
+      await db.orm.public.Vehicle.where({ id: vehicle.id }).update({
+        vehicleType: type,
+        seatLayout: vehicle.seatLayout ?? USUAL_SEAT_LAYOUTS[type] ?? null,
+        updatedAt: now,
+      });
+    }
+  };
+
   // Mercato is the only Addis Ababa station for now. Databases seeded earlier may still have
   // Meskel Square: hide it and its routes, but keep the rows because old trips use them.
   const oldMeskel = await db.orm.public.Station.where({ name: 'Meskel Square Bus Terminal' }).first();
@@ -611,6 +646,9 @@ async function run() {
     suspensionReason: null,
     lastInspectionAt: now,
   });
+
+  await assignMissingRoutes();
+  await describeVehicles();
 
   const today = getEthiopianDate(now);
   const tomorrow = addDaysToEthiopianDate(today, 1);

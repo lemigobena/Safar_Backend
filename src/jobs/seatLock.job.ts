@@ -1,6 +1,7 @@
 import { db } from '../config/db.js';
 import { env } from '../config/env.js';
 import { logAudit } from '../modules/audit/audit.service.js';
+import { publishTripChanged } from '../realtime/liveEvents.js';
 import { appendAuditLog, store } from '../store/memoryStore.js';
 
 export interface SeatLockSweepResult {
@@ -11,7 +12,8 @@ export interface SeatLockSweepResult {
 export async function expireStaleSeatLocks(
   now: Date = new Date(),
 ): Promise<SeatLockSweepResult> {
-  return db.transaction(async (tx) => {
+  const tripIds = new Set<string>();
+  const result = await db.transaction(async (tx) => {
     const candidates = await tx.orm.public.Reservation.where({
       status: 'Locked',
     })
@@ -48,6 +50,7 @@ export async function expireStaleSeatLocks(
       );
 
       expiredIds.push(res.id);
+      tripIds.add(res.tripId);
     }
 
     return {
@@ -55,6 +58,8 @@ export async function expireStaleSeatLocks(
       expiredIds,
     };
   });
+  for (const tripId of tripIds) publishTripChanged(tripId);
+  return result;
 }
 
 let timer: NodeJS.Timeout | null = null;

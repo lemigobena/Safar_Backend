@@ -11,6 +11,7 @@ import { decimalToNumber, Errors } from '../../utils/response.js';
 import { calculateTripDurationMs } from '../../utils/tripDuration.js';
 import { toSafeDriver } from '../auth/auth.service.js';
 import { getDriverVehicles } from '../vehicles/vehicles.service.js';
+import { getDriverRoutes } from './assignedRoute.js';
 import type { DemandQueryInput } from './drivers.schema.js';
 
 const DEMAND_TRIP_INCLUDED_STATUSES: readonly Models.public_Trip['status'][] = [
@@ -90,7 +91,11 @@ export async function getDriverMe(driverId: string) {
     throw Errors.notFound('DRIVER_NOT_FOUND', 'Driver account not found');
   }
 
-  const vehicles = await getDriverVehicles(driverId);
+  const [vehicles, routes] = await Promise.all([
+    getDriverVehicles(driverId),
+    getDriverRoutes(driverId),
+  ]);
+  const assignedRoute = routes[0] ?? null;
   const isLicenseValid = driver.licenseExpiry.getTime() > now;
   const hasValidVehicle = vehicles.some((v) => v.isPermitValid);
 
@@ -107,6 +112,12 @@ export async function getDriverMe(driverId: string) {
       message: 'Driving license has expired and must be renewed via a Station Operator.',
     });
   }
+  if (!assignedRoute) {
+    complianceErrors.push({
+      code: 'ROUTE_NOT_ASSIGNED',
+      message: 'No active route is registered for this driver. Visit a Station Operator.',
+    });
+  }
   if (vehicles.length === 0) {
     complianceErrors.push({
       code: 'NO_REGISTERED_VEHICLE',
@@ -119,6 +130,8 @@ export async function getDriverMe(driverId: string) {
     });
   }
 
+  const canAnnounceTrip =
+    driver.isActive && isLicenseValid && hasValidVehicle && assignedRoute !== null;
   const operator = driver.registeredByOperator;
   const station = operator?.assignedStation ?? null;
 
@@ -137,61 +150,45 @@ export async function getDriverMe(driverId: string) {
             : null,
         }
       : null,
+    assignedRoute: assignedRoute
+      ? {
+          id: assignedRoute.id,
+          origin: assignedRoute.originStation?.city ?? '',
+          originStationName: assignedRoute.originStation?.name ?? '',
+          destination: assignedRoute.destinationStation?.city ?? '',
+          destinationStationName: assignedRoute.destinationStation?.name ?? '',
+        }
+      : null,
     vehicles,
     compliance: {
       isLicenseValid,
       hasValidVehicle,
-      canAnnounceTrip: driver.isActive && isLicenseValid && hasValidVehicle,
-      aprStatus: driver.isActive && isLicenseValid && hasValidVehicle ? 'APR_READY' : 'BLOCKED',
+      canAnnounceTrip,
+      aprStatus: canAnnounceTrip ? 'APR_READY' : 'BLOCKED',
       complianceErrors,
     },
   };
 }
 
-export async function getDriverDemand(query: DemandQueryInput) {
+/** Demand on the driver's own route, in both directions; other routes are not shown. */
+export async function getDriverDemand(driverId: string, query: DemandQueryInput) {
   const nowDate = new Date();
   const now = nowDate.getTime();
   const { date, start, end } = getDemandDayBounds(query.date, nowDate);
 
-  const loadAllActiveRoutes = () =>
-    db.orm.public.Route.where({ isActive: true })
-      .include('originStation')
-      .include('destinationStation')
-      .all();
-
-  let routes: Awaited<ReturnType<typeof loadAllActiveRoutes>>;
-  let candidateRoutes: typeof routes;
-
+  const routes = await getDriverRoutes(driverId);
+  let candidateRoutes = routes;
   if (query.routeId) {
-    const selected = await db.orm.public.Route.where({
-      id: query.routeId,
-      isActive: true,
-    })
-      .include('originStation')
-      .include('destinationStation')
-      .first();
-
-    if (!selected) {
-      throw Errors.notFound('ROUTE_NOT_FOUND', 'Selected route not found or inactive');
+    candidateRoutes = routes.filter((r) => r.id === query.routeId);
+    if (candidateRoutes.length === 0) {
+      const other = await db.orm.public.Route.where({ id: query.routeId, isActive: true }).first();
+      throw other
+        ? Errors.forbidden(
+            'ROUTE_NOT_ALLOWED',
+            'Drivers can only use the route they are registered on',
+          )
+        : Errors.notFound('ROUTE_NOT_FOUND', 'Selected route not found or inactive');
     }
-
-    const reverseRoute = await db.orm.public.Route.where({
-      originStationId: selected.destinationStationId,
-      destinationStationId: selected.originStationId,
-      isActive: true,
-    })
-      .include('originStation')
-      .include('destinationStation')
-      .first();
-
-    routes =
-      reverseRoute && reverseRoute.id !== selected.id
-        ? [selected, reverseRoute]
-        : [selected];
-    candidateRoutes = [selected];
-  } else {
-    routes = await loadAllActiveRoutes();
-    candidateRoutes = routes;
   }
 
   const routeByPair = new Map(

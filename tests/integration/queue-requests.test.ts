@@ -83,6 +83,7 @@ describe('Queue requests', () => {
       licenseNo: `LIC-${fx.tag}-3`,
       licenseExpiry: new Date(now.getTime() + 400 * 24 * HOUR_MS),
       registeredByOperatorId: fx.operatorId,
+      assignedRouteId: fx.outboundRouteId,
       updatedAt: now,
     });
     const vehicle = await db.orm.public.Vehicle.create({

@@ -1,5 +1,6 @@
 import { db } from '../config/db.js';
 import { env } from '../config/env.js';
+import { getDriverRoutes } from '../modules/drivers/assignedRoute.js';
 import { getDriverDemand } from '../modules/drivers/drivers.service.js';
 import {
   cancelQueueRequest,
@@ -229,6 +230,9 @@ async function whyCannotDrive(
   if (ownVehicles.every((v) => new Date(v.permitExpiry).getTime() <= now.getTime())) {
     return t.errors.PERMIT_EXPIRED;
   }
+  if (!account?.assignedRouteId) {
+    return t.errors.ROUTE_NOT_ASSIGNED;
+  }
   return null;
 }
 
@@ -295,6 +299,7 @@ function askConfirmed(
 
 async function handleDemandAction(
   steps: UssdSteps,
+  driver: { id: string },
   sessionId: string,
   lang: LanguageCode,
   t: UssdMessages,
@@ -304,9 +309,9 @@ async function handleDemandAction(
   const tomorrowEat = addDaysToEthiopianDate(todayEat, 1);
   const dateStr = askDateFromMenu(steps, t.chooseDay, todayEat, tomorrowEat, todayEat, t);
 
-  const demand = await getDriverDemand({ date: dateStr });
+  const demand = await getDriverDemand(driver.id, { date: dateStr });
   if (demand.corridors.length === 0) {
-    return makeUssdResponse(sessionId, 'END', t.noRoutes, lang);
+    return makeUssdResponse(sessionId, 'END', t.errors.ROUTE_NOT_ASSIGNED, lang);
   }
 
   const allZero = demand.corridors.every((c) => c.totalWaiting === 0);
@@ -347,13 +352,9 @@ async function handleAnnounceAction(
     return makeUssdResponse(sessionId, 'END', blocked, lang);
   }
 
-  const routes = await db.orm.public.Route.where({ isActive: true })
-    .include('originStation')
-    .include('destinationStation')
-    .all();
-
+  const routes = await getDriverRoutes(driver.id);
   if (routes.length === 0) {
-    return makeUssdResponse(sessionId, 'END', t.noRoutes, lang);
+    return makeUssdResponse(sessionId, 'END', t.errors.ROUTE_NOT_ASSIGNED, lang);
   }
 
   routes.sort((a, b) => {
@@ -761,7 +762,7 @@ async function handleQueueAction(
     todayEat,
     t,
   );
-  const demand = await getDriverDemand({ date: dateStr });
+  const demand = await getDriverDemand(driver.id, { date: dateStr });
   const queues = demand.corridors
     .flatMap((c) => [c.outbound, c.returnDirection])
     .flatMap((d) => (d.routeId && d.requestedSeats > 0 ? [{ ...d, routeId: d.routeId }] : []))
@@ -858,7 +859,7 @@ export async function runDriverMenu(params: RunDriverMenuParams): Promise<UssdRe
     const action = steps.ask(t.driverMenu, parseChoice(5));
 
     if (action === 1) {
-      return await handleDemandAction(steps, sessionId, lang, t, now);
+      return await handleDemandAction(steps, driver, sessionId, lang, t, now);
     }
     if (action === 2) {
       return await handleAnnounceAction(

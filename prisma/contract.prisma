@@ -55,6 +55,14 @@ enum QueueRequestStatus {
   Cancelled
 }
 
+enum VehicleType {
+  MinibusStandard
+  MinibusHighRoof
+  MinibusCoaster
+  Bus
+  Car
+}
+
 enum VehicleCapabilityStatus {
   passed
   pending
@@ -107,6 +115,9 @@ model Driver {
   licenseExpiry          DateTime
   registeredByOperatorId String
   registeredByOperator   StationOperator    @relation(fields: [registeredByOperatorId], references: [id])
+  /// The one route this driver is registered on, driven in both directions.
+  assignedRouteId        String?
+  assignedRoute          Route?             @relation(fields: [assignedRouteId], references: [id])
   createdAt              DateTime           @default(now())
   updatedAt              temporal.UpdatedAt
 
@@ -269,6 +280,7 @@ model Route {
 
   trips                Trip[]
   tripRequests         TripRequest[]
+  assignedDrivers      Driver[]
 
   @@unique([originStationId, destinationStationId])
   queueRequests QueueRequest[]
@@ -277,7 +289,10 @@ model Route {
 model Vehicle {
   id               String                  @id @onCreate(uuid())
   plateNo          String                  @unique
+  vehicleType      VehicleType?
   seatCapacity     Int
+  /// Passenger seats per row, front to back, e.g. "0+2/2+1/2+1/2+1/4".
+  seatLayout       String?
   permitExpiry     DateTime
   capabilityStatus VehicleCapabilityStatus @default(pending)
   suspensionReason String?

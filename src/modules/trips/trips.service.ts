@@ -3,11 +3,14 @@ import { sendSmsOrRetry } from '../../adapters/smsRetry.js';
 import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import type { Models } from '../../generated/prisma/contract.d.js';
+import { publishToDriver, publishTripChanged } from '../../realtime/liveEvents.js';
 import { isBeyondAdvanceWindow, MAX_ADVANCE_DAYS } from '../../utils/advanceWindow.js';
 import { formatEthiopianDateTime, getEthiopianDayBounds } from '../../utils/ethiopianTime.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
+import { type SeatRow, seatRowsOf, type VehicleType } from '../../utils/seatLayout.js';
 import { calculateTripDurationMs } from '../../utils/tripDuration.js';
 import { type DbExecutor, logAudit } from '../audit/audit.service.js';
+import { assertDriverMayUseRoute } from '../drivers/assignedRoute.js';
 import type {
   AnnounceRoundTripInput,
   AnnounceTripInput,
@@ -129,6 +132,8 @@ export interface DriverTripSummaryView {
   delayOrCancelNote: string | null;
   officialFareEtb: number;
   capacity: number;
+  vehicleType: VehicleType | null;
+  seatRows: SeatRow[] | null;
   bookedSeats: number;
   lockedSeats: number;
   availableSeats: number;
@@ -247,6 +252,8 @@ export async function listDriverTrips(driverId: string, query: DriverTripsQueryI
       delayOrCancelNote: trip.delayOrCancelNote,
       officialFareEtb: decimalToNumber(route.officialFare),
       capacity,
+      vehicleType: vehicle.vehicleType,
+      seatRows: seatRowsOf(vehicle),
       bookedSeats,
       lockedSeats,
       availableSeats: Math.max(0, capacity - bookedSeats - lockedSeats),
@@ -352,6 +359,8 @@ async function validateAnnounceTripBase(
   if (!route || !route.isActive || !route.originStation || !route.destinationStation) {
     throw Errors.notFound('ROUTE_NOT_FOUND', 'Selected route not found or inactive');
   }
+
+  await assertDriverMayUseRoute(driver.assignedRouteId, route);
 
   if (input.stationId && input.stationId !== route.originStationId) {
     throw Errors.badRequest(
@@ -484,7 +493,12 @@ function mapAnnouncedTripResponse(params: {
   trip: CreatedTripRow;
   originStation: StationSummary;
   destinationStation: StationSummary;
-  vehicle: { plateNo: string; seatCapacity: number };
+  vehicle: {
+    plateNo: string;
+    vehicleType: VehicleType | null;
+    seatCapacity: number;
+    seatLayout: string | null;
+  };
   offeredSeats: number;
   officialFareEtb: number;
 }) {
@@ -507,6 +521,8 @@ function mapAnnouncedTripResponse(params: {
     delayOrCancelNote: null,
     officialFareEtb,
     capacity: vehicle.seatCapacity,
+    vehicleType: vehicle.vehicleType,
+    seatRows: seatRowsOf(vehicle),
     offeredSeats,
     bookedSeats: 0,
     lockedSeats: 0,
@@ -588,6 +604,7 @@ export async function announceDriverTrip(driverId: string, input: AnnounceTripIn
     await lockDriver(tx, driverId, plan.now);
     return createSingleTrip(tx, plan);
   });
+  publishToDriver(driverId, { type: 'trip', tripId: created.id });
   return toAnnouncedTripView(plan, created);
 }
 
@@ -714,6 +731,7 @@ export async function announceDriverRoundTrip(driverId: string, input: AnnounceR
       returnTrip: createdReturn,
     };
   });
+  publishToDriver(driverId, { type: 'trip', tripId: goingTrip.id });
 
   return {
     trip: mapAnnouncedTripResponse({
@@ -835,6 +853,8 @@ export async function getDriverTripManifest(driverId: string, tripId: string) {
       delayOrCancelNote: trip.delayOrCancelNote,
       officialFareEtb: decimalToNumber(route.officialFare),
       capacity: vehicle.seatCapacity,
+      vehicleType: vehicle.vehicleType,
+      seatRows: seatRowsOf(vehicle),
       confirmedSeats: confirmedCount,
       lockedSeats: lockedCount,
       availableSeats: Math.max(0, vehicle.seatCapacity - confirmedCount - lockedCount),
@@ -1090,6 +1110,8 @@ export async function reportDriverTripDelayOrCancel(
     };
   });
 
+  publishTripChanged(trip.id);
+
   const origin = trip.route?.originStation?.city ?? 'Origin';
   const destination = trip.route?.destinationStation?.city ?? 'Destination';
 
@@ -1245,6 +1267,9 @@ export async function getTripSeatMap(
       type: '2+2' as const,
       columnsPerRow: 4,
       aisleAfterColumn: 2,
+      vehicleType: trip.vehicle.vehicleType,
+      // The real rows of this vehicle; draw these instead of 2+2 when present.
+      rows: seatRowsOf(trip.vehicle),
     },
     seats,
   };

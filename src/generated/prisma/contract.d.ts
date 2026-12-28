@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'f97d00b3aff41f768f2d71ed1e179aeabac7e78ddedae9f911452bad7dea6b89'>;
+  StorageHashBase<'097553f3906cd3741c396948ece4029e45fa6815b6b5351492bc71d1b9048d89'>;
 export type ExecutionHash =
   ExecutionHashBase<'14362c2b1462d5e1bc831d6a29c65b8eb93049d9e6a401acf4b366d04f36021b'>;
 export type ProfileHash =
@@ -394,6 +394,10 @@ type FieldTypeOverrides = {
           readonly output: 'passed' | 'pending' | 'suspended';
           readonly input: 'passed' | 'pending' | 'suspended';
         };
+        readonly vehicleType: {
+          readonly output: 'MinibusStandard' | 'MinibusHighRoof' | 'MinibusCoaster' | 'Bus' | 'Car';
+          readonly input: 'MinibusStandard' | 'MinibusHighRoof' | 'MinibusCoaster' | 'Bus' | 'Car';
+        };
       };
     };
   };
@@ -537,6 +541,10 @@ type ColumnTypeOverrides = {
         readonly output: 'passed' | 'pending' | 'suspended';
         readonly input: 'passed' | 'pending' | 'suspended';
       };
+      readonly vehicleType: {
+        readonly output: 'MinibusStandard' | 'MinibusHighRoof' | 'MinibusCoaster' | 'Bus' | 'Car';
+        readonly input: 'MinibusStandard' | 'MinibusHighRoof' | 'MinibusCoaster' | 'Bus' | 'Car';
+      };
     };
   };
 };
@@ -600,6 +608,7 @@ export namespace Models {
     readonly [RelationKeys]?: 'registeredFederalManagers' | 'registeredRegionalManagers';
   };
   export type public_Driver = {
+    assignedRouteId: FieldOutputTypes['public']['Driver']['assignedRouteId'];
     createdAt: FieldOutputTypes['public']['Driver']['createdAt'];
     failedAttempts: FieldOutputTypes['public']['Driver']['failedAttempts'];
     id: FieldOutputTypes['public']['Driver']['id'];
@@ -614,13 +623,19 @@ export namespace Models {
     preferredLang: FieldOutputTypes['public']['Driver']['preferredLang'];
     registeredByOperatorId: FieldOutputTypes['public']['Driver']['registeredByOperatorId'];
     updatedAt: FieldOutputTypes['public']['Driver']['updatedAt'];
+    assignedRoute: public_Route | null;
     queueRequests: public_QueueRequest[];
     registeredByOperator: public_StationOperator;
     settlements: public_DriverSettlement[];
     trips: public_Trip[];
     vehicles: public_Vehicle[];
     readonly [RelationKeys]?:
-      'queueRequests' | 'registeredByOperator' | 'settlements' | 'trips' | 'vehicles';
+      | 'assignedRoute'
+      | 'queueRequests'
+      | 'registeredByOperator'
+      | 'settlements'
+      | 'trips'
+      | 'vehicles';
   };
   export type public_DriverSettlement = {
     amount: FieldOutputTypes['public']['DriverSettlement']['amount'];
@@ -767,6 +782,7 @@ export namespace Models {
     stops: FieldOutputTypes['public']['Route']['stops'];
     updatedAt: FieldOutputTypes['public']['Route']['updatedAt'];
     updatedByFederalId: FieldOutputTypes['public']['Route']['updatedByFederalId'];
+    assignedDrivers: public_Driver[];
     destinationStation: public_Station;
     originStation: public_Station;
     queueRequests: public_QueueRequest[];
@@ -774,6 +790,7 @@ export namespace Models {
     trips: public_Trip[];
     updatedByFederal: public_FederalManager | null;
     readonly [RelationKeys]?:
+      | 'assignedDrivers'
       | 'destinationStation'
       | 'originStation'
       | 'queueRequests'
@@ -926,8 +943,10 @@ export namespace Models {
     permitExpiry: FieldOutputTypes['public']['Vehicle']['permitExpiry'];
     plateNo: FieldOutputTypes['public']['Vehicle']['plateNo'];
     seatCapacity: FieldOutputTypes['public']['Vehicle']['seatCapacity'];
+    seatLayout: FieldOutputTypes['public']['Vehicle']['seatLayout'];
     suspensionReason: FieldOutputTypes['public']['Vehicle']['suspensionReason'];
     updatedAt: FieldOutputTypes['public']['Vehicle']['updatedAt'];
+    vehicleType: FieldOutputTypes['public']['Vehicle']['vehicleType'];
     driver: public_Driver;
     queueRequests: public_QueueRequest[];
     trips: public_Trip[];
@@ -1250,6 +1269,12 @@ type ContractBase = Omit<
             };
             readonly Driver: {
               columns: {
+                readonly assignedRouteId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly createdAt: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
@@ -1360,6 +1385,12 @@ type ContractBase = Omit<
               ];
               indexes: readonly [
                 {
+                  readonly name: 'Driver_assignedRouteId_idx_50c0ca2f';
+                  readonly prefix: 'Driver_assignedRouteId_idx';
+                  readonly columns: readonly ['assignedRouteId'];
+                  readonly unique: false;
+                },
+                {
                   readonly name: 'Driver_registeredByOperatorId_idx_1ca73c76';
                   readonly prefix: 'Driver_registeredByOperatorId_idx';
                   readonly columns: readonly ['registeredByOperatorId'];
@@ -1367,6 +1398,18 @@ type ContractBase = Omit<
                 },
               ];
               foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Driver';
+                    readonly columns: readonly ['assignedRouteId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Route';
+                    readonly columns: readonly ['id'];
+                  };
+                },
                 {
                   readonly source: {
                     readonly namespaceId: 'public' & NamespaceId;
@@ -3284,6 +3327,12 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly seatLayout: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly suspensionReason: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -3295,6 +3344,12 @@ type ContractBase = Omit<
                   readonly codecId: 'pg/timestamptz-date@1';
                   readonly nullable: false;
                   readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly vehicleType: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
               };
@@ -3377,6 +3432,16 @@ type ContractBase = Omit<
             readonly VehicleCapabilityStatus: {
               readonly kind: 'valueSet';
               readonly values: readonly ['passed', 'pending', 'suspended'];
+            };
+            readonly VehicleType: {
+              readonly kind: 'valueSet';
+              readonly values: readonly [
+                'MinibusStandard',
+                'MinibusHighRoof',
+                'MinibusCoaster',
+                'Bus',
+                'Car',
+              ];
             };
           };
         };
@@ -3688,6 +3753,10 @@ type ContractBase = Omit<
           };
           readonly Driver: {
             readonly fields: {
+              readonly assignedRouteId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly createdAt: {
                 readonly nullable: false;
                 readonly type: {
@@ -3762,6 +3831,18 @@ type ContractBase = Omit<
               };
             };
             readonly relations: {
+              readonly assignedRoute: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Route';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['assignedRouteId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
               readonly queueRequests: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -3820,6 +3901,7 @@ type ContractBase = Omit<
               readonly table: 'Driver';
               readonly namespaceId: 'public';
               readonly fields: {
+                readonly assignedRouteId: { readonly column: 'assignedRouteId' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly failedAttempts: { readonly column: 'failedAttempts' };
                 readonly id: { readonly column: 'id' };
@@ -4768,6 +4850,17 @@ type ContractBase = Omit<
               };
             };
             readonly relations: {
+              readonly assignedDrivers: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Driver';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['assignedRouteId'];
+                };
+              };
               readonly destinationStation: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -5703,6 +5796,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
               };
+              readonly seatLayout: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly suspensionReason: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -5714,6 +5811,10 @@ type ContractBase = Omit<
                   readonly codecId: 'pg/timestamptz-date@1';
                   readonly typeParams: { readonly precision: 3 };
                 };
+              };
+              readonly vehicleType: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
             };
             readonly relations: {
@@ -5761,8 +5862,10 @@ type ContractBase = Omit<
                 readonly permitExpiry: { readonly column: 'permitExpiry' };
                 readonly plateNo: { readonly column: 'plateNo' };
                 readonly seatCapacity: { readonly column: 'seatCapacity' };
+                readonly seatLayout: { readonly column: 'seatLayout' };
                 readonly suspensionReason: { readonly column: 'suspensionReason' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly vehicleType: { readonly column: 'vehicleType' };
               };
             };
           };
@@ -5863,6 +5966,16 @@ type ContractBase = Omit<
               { readonly name: 'suspended'; readonly value: 'suspended' },
             ];
           };
+          readonly VehicleType: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'MinibusStandard'; readonly value: 'MinibusStandard' },
+              { readonly name: 'MinibusHighRoof'; readonly value: 'MinibusHighRoof' },
+              { readonly name: 'MinibusCoaster'; readonly value: 'MinibusCoaster' },
+              { readonly name: 'Bus'; readonly value: 'Bus' },
+              { readonly name: 'Car'; readonly value: 'Car' },
+            ];
+          };
         };
         readonly enumMemberTypes?: {
           readonly ApprovalDecision: readonly [
@@ -5926,6 +6039,13 @@ type ContractBase = Omit<
             { readonly name: 'passed'; readonly value: 'passed' },
             { readonly name: 'pending'; readonly value: 'pending' },
             { readonly name: 'suspended'; readonly value: 'suspended' },
+          ];
+          readonly VehicleType: readonly [
+            { readonly name: 'MinibusStandard'; readonly value: 'MinibusStandard' },
+            { readonly name: 'MinibusHighRoof'; readonly value: 'MinibusHighRoof' },
+            { readonly name: 'MinibusCoaster'; readonly value: 'MinibusCoaster' },
+            { readonly name: 'Bus'; readonly value: 'Bus' },
+            { readonly name: 'Car'; readonly value: 'Car' },
           ];
         };
       };

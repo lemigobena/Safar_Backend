@@ -303,6 +303,31 @@
                 "value": "suspended"
               }
             ]
+          },
+          "VehicleType": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "MinibusStandard",
+                "value": "MinibusStandard"
+              },
+              {
+                "name": "MinibusHighRoof",
+                "value": "MinibusHighRoof"
+              },
+              {
+                "name": "MinibusCoaster",
+                "value": "MinibusCoaster"
+              },
+              {
+                "name": "Bus",
+                "value": "Bus"
+              },
+              {
+                "name": "Car",
+                "value": "Car"
+              }
+            ]
           }
         },
         "models": {
@@ -732,6 +757,13 @@
           },
           "Driver": {
             "fields": {
+              "assignedRouteId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "createdAt": {
                 "nullable": false,
                 "type": {
@@ -850,6 +882,22 @@
               }
             },
             "relations": {
+              "assignedRoute": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "assignedRouteId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Route",
+                  "namespace": "public"
+                }
+              },
               "queueRequests": {
                 "cardinality": "1:N",
                 "on": {
@@ -929,6 +977,9 @@
             },
             "storage": {
               "fields": {
+                "assignedRouteId": {
+                  "column": "assignedRouteId"
+                },
                 "createdAt": {
                   "column": "createdAt"
                 },
@@ -2492,6 +2543,21 @@
               }
             },
             "relations": {
+              "assignedDrivers": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "assignedRouteId"
+                  ]
+                },
+                "to": {
+                  "model": "Driver",
+                  "namespace": "public"
+                }
+              },
               "destinationStation": {
                 "cardinality": "N:1",
                 "nullable": false,
@@ -3970,6 +4036,13 @@
                   "kind": "scalar"
                 }
               },
+              "seatLayout": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "suspensionReason": {
                 "nullable": true,
                 "type": {
@@ -3985,6 +4058,19 @@
                   "typeParams": {
                     "precision": 3
                   }
+                }
+              },
+              "vehicleType": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "VehicleType",
+                  "namespaceId": "public",
+                  "plane": "domain"
                 }
               }
             },
@@ -4062,11 +4148,17 @@
                 "seatCapacity": {
                   "column": "seatCapacity"
                 },
+                "seatLayout": {
+                  "column": "seatLayout"
+                },
                 "suspensionReason": {
                   "column": "suspensionReason"
                 },
                 "updatedAt": {
                   "column": "updatedAt"
+                },
+                "vehicleType": {
+                  "column": "vehicleType"
                 }
               },
               "namespaceId": "public",
@@ -4422,6 +4514,11 @@
                 }
               ],
               "columns": {
+                "assignedRouteId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "createdAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -4530,6 +4627,25 @@
               "foreignKeys": [
                 {
                   "index": {
+                    "name": "Driver_assignedRouteId_idx_50c0ca2f"
+                  },
+                  "source": {
+                    "columns": [
+                      "assignedRouteId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Driver"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Route"
+                  }
+                },
+                {
+                  "index": {
                     "name": "Driver_registeredByOperatorId_idx_1ca73c76"
                   },
                   "source": {
@@ -4549,6 +4665,14 @@
                 }
               ],
               "indexes": [
+                {
+                  "columns": [
+                    "assignedRouteId"
+                  ],
+                  "name": "Driver_assignedRouteId_idx_50c0ca2f",
+                  "prefix": "Driver_assignedRouteId_idx",
+                  "unique": false
+                },
                 {
                   "columns": [
                     "registeredByOperatorId"
@@ -7008,6 +7132,11 @@
                   "expression": "\"capabilityStatus\" IN ('passed', 'pending', 'suspended')",
                   "name": "Vehicle_capabilityStatus_check_b075bc64",
                   "prefix": "Vehicle_capabilityStatus_check"
+                },
+                {
+                  "expression": "\"vehicleType\" IN ('MinibusStandard', 'MinibusHighRoof', 'MinibusCoaster', 'Bus', 'Car')",
+                  "name": "Vehicle_vehicleType_check_d0ce93c4",
+                  "prefix": "Vehicle_vehicleType_check"
                 }
               ],
               "columns": {
@@ -7074,6 +7203,11 @@
                   "dataType": "pg/int4",
                   "nullable": false
                 },
+                "seatLayout": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "suspensionReason": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -7085,6 +7219,17 @@
                   "nullable": false,
                   "typeParams": {
                     "precision": 3
+                  }
+                },
+                "vehicleType": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "VehicleType",
+                    "namespaceId": "public",
+                    "plane": "storage"
                   }
                 }
               },
@@ -7228,6 +7373,16 @@
                 "pending",
                 "suspended"
               ]
+            },
+            "VehicleType": {
+              "kind": "valueSet",
+              "values": [
+                "MinibusStandard",
+                "MinibusHighRoof",
+                "MinibusCoaster",
+                "Bus",
+                "Car"
+              ]
             }
           }
         },
@@ -7235,7 +7390,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "f97d00b3aff41f768f2d71ed1e179aeabac7e78ddedae9f911452bad7dea6b89"
+    "storageHash": "097553f3906cd3741c396948ece4029e45fa6815b6b5351492bc71d1b9048d89"
   },
   "execution": {
     "executionHash": "14362c2b1462d5e1bc831d6a29c65b8eb93049d9e6a401acf4b366d04f36021b",

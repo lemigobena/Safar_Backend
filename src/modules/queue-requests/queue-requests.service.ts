@@ -7,6 +7,7 @@ import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import type { Models } from '../../generated/prisma/contract.d.js';
 import type { AuthenticatedUser } from '../../middlewares/auth.middleware.js';
+import { publishToDriver } from '../../realtime/liveEvents.js';
 import {
   formatEthiopianDateTime,
   getEthiopianDate,
@@ -271,6 +272,7 @@ export async function cancelQueueRequest(
     );
   });
 
+  publishToDriver(driverId, { type: 'queue-request', requestId: id });
   return getView(id, now);
 }
 
@@ -417,6 +419,7 @@ export async function decideQueueRequest(
     );
     return created;
   });
+  publishToDriver(driver.id, { type: 'queue-request', requestId: id });
 
   const view = await getView(id, now);
   const message =

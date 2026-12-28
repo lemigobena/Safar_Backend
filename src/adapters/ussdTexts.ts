@@ -27,6 +27,8 @@ export interface UssdErrorMessages {
   QUEUE_REQUEST_CLOSED: string;
   LICENSE_EXPIRED: string;
   LICENSE_EXPIRES_BEFORE_DEPARTURE: string;
+  ROUTE_NOT_ASSIGNED: string;
+  ROUTE_NOT_ALLOWED: string;
   PERMIT_EXPIRED: string;
   PERMIT_EXPIRES_BEFORE_DEPARTURE: string;
   TRIP_OVERLAP: (route?: string, startTimeEat?: string) => string;
@@ -246,6 +248,8 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
         'Driving license has expired. Renew via Station Operator before announcing a trip.',
       LICENSE_EXPIRES_BEFORE_DEPARTURE:
         'Driving license expires before the planned departure. Renew via Station Operator before announcing a trip.',
+      ROUTE_NOT_ASSIGNED: 'No route is registered for you. Visit a Station Operator.',
+      ROUTE_NOT_ALLOWED: 'You can only use the route you are registered on.',
       PERMIT_EXPIRED:
         'Vehicle operating permit has expired. Renew via Station Operator before announcing a trip.',
       PERMIT_EXPIRES_BEFORE_DEPARTURE:
@@ -353,6 +357,8 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
         'የመንጃ ፈቃድዎ ጊዜው አልፎበታል። ጉዞ ከማሳወቅዎ በፊት በጣቢያ ኦፕሬተር በኩል ያሳድሱ።',
       LICENSE_EXPIRES_BEFORE_DEPARTURE:
         'የመንጃ ፈቃድዎ ከታቀደው የመነሻ ሰዓት በፊት ጊዜው ያልፋል። ጉዞ ከማሳወቅዎ በፊት በጣቢያ ኦፕሬተር በኩል ያሳድሱ።',
+      ROUTE_NOT_ASSIGNED: 'የተመዘገበ መስመር የለዎትም። እባክዎ የጣቢያ ኦፕሬተርን ያነጋግሩ።',
+      ROUTE_NOT_ALLOWED: 'በተመዘገቡበት መስመር ላይ ብቻ መሥራት ይችላሉ።',
       PERMIT_EXPIRED:
         'የተሽከርካሪው የስራ ፈቃድ ጊዜው አልፎበታል። ጉዞ ከማሳወቅዎ በፊት በጣቢያ ኦፕሬተር በኩል ያሳድሱ።',
       PERMIT_EXPIRES_BEFORE_DEPARTURE:
@@ -461,6 +467,8 @@ export const USSD_STRINGS: Record<LanguageCode, UssdMessages> = {
         'Hayyamni konkolaachisummaa keessan yeroon isaa darbeera. Imala beeksisuun dura hojjetaa buufataan haaromsaa.',
       LICENSE_EXPIRES_BEFORE_DEPARTURE:
         "Hayyamni konkolaachisummaa keessan yeroo ka'umsaa karoorfame dura yeroon isaa ni darba. Imala beeksisuun dura hojjetaa buufataan haaromsaa.",
+      ROUTE_NOT_ASSIGNED: 'Sararri isiniif galmaa\'e hin jiru. Opareetara buufataa qunnamaa.',
+      ROUTE_NOT_ALLOWED: 'Sarara irratti galmooftan qofa irratti hojjechuu dandeessu.',
       PERMIT_EXPIRED:
         'Hayyamni hojii konkolaataa yeroon isaa darbeera. Imala beeksisuun dura hojjetaa buufataan haaromsaa.',
       PERMIT_EXPIRES_BEFORE_DEPARTURE:
@@ -488,6 +496,8 @@ export function translateKnownUssdError(err: unknown, lang: LanguageCode): strin
   switch (err.code) {
     case 'LICENSE_EXPIRED':
     case 'LICENSE_EXPIRES_BEFORE_DEPARTURE':
+    case 'ROUTE_NOT_ASSIGNED':
+    case 'ROUTE_NOT_ALLOWED':
     case 'PERMIT_EXPIRED':
     case 'PERMIT_EXPIRES_BEFORE_DEPARTURE':
     case 'INVALID_TRIP_STATE':
