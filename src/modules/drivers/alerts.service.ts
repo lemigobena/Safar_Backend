@@ -17,6 +17,8 @@ type DemandLevel = (typeof DEMAND_LEVELS)[number];
 export type DriverAlertType =
   | 'TRIP_APPROVED'
   | 'TRIP_REJECTED'
+  | 'QUEUE_APPROVED'
+  | 'QUEUE_REJECTED'
   | 'SETTLEMENT_PAID'
   | 'DEMAND_HIGH';
 
@@ -98,6 +100,44 @@ async function loadApprovalAlerts(
         plannedDeparture: trip.plannedDeparture.toISOString(),
         approvalCode: isApproved ? approval.approvalCode : null,
         reason: isApproved ? null : (approval.reason ?? null),
+        amountEtb: null,
+        seats: null,
+        date: null,
+      },
+    });
+  }
+
+  return items;
+}
+
+async function loadQueueRequestAlerts(
+  driverId: string,
+  cutoff14Days: Date,
+): Promise<SortableAlert[]> {
+  const requests = await db.orm.public.QueueRequest.where({ driverId })
+    .where((q) => q.status.in(['Approved', 'Rejected']))
+    .where((q) => q.decidedAt.gte(cutoff14Days))
+    .include('route', (r) => r.include('originStation').include('destinationStation'))
+    .orderBy([(q) => q.decidedAt.desc(), (q) => q.id.asc()])
+    .limit(MAX_ALERTS)
+    .all();
+
+  const items: SortableAlert[] = [];
+  for (const request of requests) {
+    const cities = extractRouteCities(request.route);
+    if (!cities || !request.decidedAt) continue;
+    items.push({
+      atMs: request.decidedAt.getTime(),
+      alert: {
+        id: `queue:${request.id}`,
+        type: request.status === 'Approved' ? 'QUEUE_APPROVED' : 'QUEUE_REJECTED',
+        at: request.decidedAt.toISOString(),
+        tripId: request.tripId,
+        origin: cities.origin,
+        destination: cities.destination,
+        plannedDeparture: request.plannedDeparture.toISOString(),
+        approvalCode: null,
+        reason: request.rejectionReason,
         amountEtb: null,
         seats: null,
         date: null,
@@ -287,7 +327,7 @@ async function loadDemandAlerts(
   return items;
 }
 
-/** Builds the driver's alert feed (approvals, settlements, and corridor demand spikes) for the last 14 days. */
+/** Builds the driver's alert feed (approvals, queue request answers, settlements, and corridor demand spikes) for the last 14 days. */
 export async function getDriverAlerts(
   driverId: string,
   now: Date = new Date(),
@@ -295,13 +335,14 @@ export async function getDriverAlerts(
   const cutoff14Days = new Date(now.getTime() - ALERT_WINDOW_DAYS * MS_PER_DAY);
   const cutoff30Days = new Date(now.getTime() - CORRIDOR_LOOKBACK_DAYS * MS_PER_DAY);
 
-  const [approvalAlerts, settlementAlerts, demandAlerts] = await Promise.all([
+  const [approvalAlerts, queueAlerts, settlementAlerts, demandAlerts] = await Promise.all([
     loadApprovalAlerts(driverId, cutoff14Days),
+    loadQueueRequestAlerts(driverId, cutoff14Days),
     loadSettlementAlerts(driverId, cutoff14Days),
     loadDemandAlerts(driverId, now, cutoff14Days, cutoff30Days),
   ]);
 
-  const combined = [...approvalAlerts, ...settlementAlerts, ...demandAlerts];
+  const combined = [...approvalAlerts, ...queueAlerts, ...settlementAlerts, ...demandAlerts];
   combined.sort((a, b) => {
     const timeDiff = b.atMs - a.atMs;
     if (timeDiff !== 0) return timeDiff;

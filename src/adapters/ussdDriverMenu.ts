@@ -2,6 +2,11 @@ import { db } from '../config/db.js';
 import { env } from '../config/env.js';
 import { getDriverDemand } from '../modules/drivers/drivers.service.js';
 import {
+  cancelQueueRequest,
+  createQueueRequest,
+  listDriverQueueRequests,
+} from '../modules/queue-requests/queue-requests.service.js';
+import {
   announceDriverRoundTrip,
   announceDriverTrip,
   listDriverTrips,
@@ -206,6 +211,88 @@ function askDateFromMenu(
   return steps.ask(t.typeDate, (token) => parseDayMonth(token, todayEat) ?? new UssdRetry(t.wrongDate));
 }
 
+type OwnVehicle = Awaited<ReturnType<typeof getDriverVehicles>>[number];
+
+async function whyCannotDrive(
+  driverId: string,
+  ownVehicles: readonly OwnVehicle[],
+  t: UssdMessages,
+  now: Date,
+): Promise<string | null> {
+  const account = await db.orm.public.Driver.where({ id: driverId }).first();
+  if (account && account.licenseExpiry.getTime() <= now.getTime()) {
+    return t.errors.LICENSE_EXPIRED;
+  }
+  if (ownVehicles.length === 0) {
+    return t.noValidVehicle;
+  }
+  if (ownVehicles.every((v) => new Date(v.permitExpiry).getTime() <= now.getTime())) {
+    return t.errors.PERMIT_EXPIRED;
+  }
+  return null;
+}
+
+function askDepartureTime(steps: UssdSteps, dateStr: string, t: UssdMessages, now: Date): Date {
+  return steps.ask(t.typeTime, (token) => {
+    const clock = parseClock(token);
+    if (!clock) {
+      return new UssdRetry(t.wrongTime);
+    }
+    const candidate = ethiopianDateHourToInstant(dateStr, clock.hour, clock.minute);
+    if (candidate.getTime() <= now.getTime()) {
+      return new UssdRetry(t.timePassed);
+    }
+    return candidate;
+  });
+}
+
+/** The only vehicle with a valid permit, the driver's choice, or null when there is none. */
+function askVehicle(
+  steps: UssdSteps,
+  ownVehicles: readonly OwnVehicle[],
+  depDate: Date,
+  t: UssdMessages,
+  now: Date,
+): OwnVehicle | null {
+  const validVehicles = ownVehicles.filter((v) => {
+    const permitMs = new Date(v.permitExpiry).getTime();
+    return permitMs > now.getTime() && permitMs > depDate.getTime();
+  });
+  if (validVehicles.length <= 1) {
+    return validVehicles[0] ?? null;
+  }
+  return askPagedChoice(
+    steps,
+    validVehicles,
+    t.chooseVehicle,
+    t.more,
+    (v, num) => `${num}. ${v.plateNo} (${v.seatCapacity})`,
+    CHOICE_PAGE_SIZE,
+  );
+}
+
+/** Asks to confirm; false when the driver stops or the details changed since they were shown. */
+function askConfirmed(
+  steps: UssdSteps,
+  prompt: string,
+  summary: string,
+  phone: string,
+  sessionId: string,
+  now: Date,
+): boolean {
+  const phoneKey = normalizeEthiopianPhone(phone);
+  let choice: number;
+  try {
+    choice = steps.ask(prompt, parseChoice(2));
+  } catch (err) {
+    if (err instanceof UssdPrompt) {
+      rememberUssdSummary(phoneKey, sessionId, summary, now.getTime());
+    }
+    throw err;
+  }
+  return choice === 1 && matchesShownUssdSummary(phoneKey, sessionId, summary, now.getTime());
+}
+
 async function handleDemandAction(
   steps: UssdSteps,
   sessionId: string,
@@ -254,18 +341,10 @@ async function handleAnnounceAction(
   formatAnnouncedSmsFn: typeof formatDriverTripAnnouncedSms,
 ): Promise<UssdResponsePayload> {
   // Say it before the driver answers any question they cannot finish.
-  const [account, ownVehicles] = await Promise.all([
-    db.orm.public.Driver.where({ id: driver.id }).first(),
-    getDriverVehicles(driver.id),
-  ]);
-  if (account && account.licenseExpiry.getTime() <= now.getTime()) {
-    return makeUssdResponse(sessionId, 'END', t.errors.LICENSE_EXPIRED, lang);
-  }
-  if (ownVehicles.length === 0) {
-    return makeUssdResponse(sessionId, 'END', t.noValidVehicle, lang);
-  }
-  if (ownVehicles.every((v) => new Date(v.permitExpiry).getTime() <= now.getTime())) {
-    return makeUssdResponse(sessionId, 'END', t.errors.PERMIT_EXPIRED, lang);
+  const ownVehicles = await getDriverVehicles(driver.id);
+  const blocked = await whyCannotDrive(driver.id, ownVehicles, t, now);
+  if (blocked !== null) {
+    return makeUssdResponse(sessionId, 'END', blocked, lang);
   }
 
   const routes = await db.orm.public.Route.where({ isActive: true })
@@ -310,39 +389,9 @@ async function handleAnnounceAction(
   const tomorrowEat = addDaysToEthiopianDate(todayEat, 1);
   const depDateStr = askDateFromMenu(steps, t.chooseDay, todayEat, tomorrowEat, todayEat, t);
 
-  const depDate = steps.ask(t.typeTime, (token) => {
-    const clock = parseClock(token);
-    if (!clock) {
-      return new UssdRetry(t.wrongTime);
-    }
-    const candidate = ethiopianDateHourToInstant(depDateStr, clock.hour, clock.minute);
-    if (candidate.getTime() <= now.getTime()) {
-      return new UssdRetry(t.timePassed);
-    }
-    return candidate;
-  });
+  const depDate = askDepartureTime(steps, depDateStr, t, now);
 
-  const validVehicles = ownVehicles.filter((v) => {
-    const permitMs = new Date(v.permitExpiry).getTime();
-    return permitMs > now.getTime() && permitMs > depDate.getTime();
-  });
-
-  if (validVehicles.length === 0) {
-    return makeUssdResponse(sessionId, 'END', t.noValidVehicle, lang);
-  }
-
-  const chosenVehicle =
-    validVehicles.length === 1
-      ? validVehicles[0]
-      : askPagedChoice(
-          steps,
-          validVehicles,
-          t.chooseVehicle,
-          t.more,
-          (v, num) => `${num}. ${v.plateNo} (${v.seatCapacity})`,
-          CHOICE_PAGE_SIZE,
-        );
-
+  const chosenVehicle = askVehicle(steps, ownVehicles, depDate, t, now);
   if (!chosenVehicle) {
     return makeUssdResponse(sessionId, 'END', t.noValidVehicle, lang);
   }
@@ -415,20 +464,7 @@ async function handleAnnounceAction(
   summaryLines.push(`${chosenVehicle.plateNo} (${chosenVehicle.seatCapacity})`);
 
   const summary = summaryLines.join('\n');
-  const phoneKey = normalizeEthiopianPhone(driver.phone);
-  let confirmChoice: number;
-  try {
-    confirmChoice = steps.ask(t.confirmAnnounce(summary), parseChoice(2));
-  } catch (err) {
-    if (err instanceof UssdPrompt) {
-      rememberUssdSummary(phoneKey, sessionId, summary, now.getTime());
-    }
-    throw err;
-  }
-  if (
-    confirmChoice === 2 ||
-    !matchesShownUssdSummary(phoneKey, sessionId, summary, now.getTime())
-  ) {
+  if (!askConfirmed(steps, t.confirmAnnounce(summary), summary, driver.phone, sessionId, now)) {
     return makeUssdResponse(sessionId, 'END', t.nothingChanged, lang);
   }
 
@@ -699,6 +735,112 @@ async function handleDelayOrCancelAction(
   );
 }
 
+async function handleQueueAction(
+  steps: UssdSteps,
+  driver: { id: string; phone: string },
+  sessionId: string,
+  lang: LanguageCode,
+  t: UssdMessages,
+  now: Date,
+): Promise<UssdResponsePayload> {
+  const end = (text: string) => makeUssdResponse(sessionId, 'END', text, lang);
+  if (steps.ask(t.chooseQueueAction, parseChoice(2)) === 2) {
+    return handleMyQueueRequests(steps, driver, sessionId, lang, t, now);
+  }
+
+  const ownVehicles = await getDriverVehicles(driver.id);
+  const blocked = await whyCannotDrive(driver.id, ownVehicles, t, now);
+  if (blocked !== null) return end(blocked);
+
+  const todayEat = getEthiopianDate(now);
+  const dateStr = askDateFromMenu(
+    steps,
+    t.chooseDay,
+    todayEat,
+    addDaysToEthiopianDate(todayEat, 1),
+    todayEat,
+    t,
+  );
+  const demand = await getDriverDemand({ date: dateStr });
+  const queues = demand.corridors
+    .flatMap((c) => [c.outbound, c.returnDirection])
+    .flatMap((d) => (d.routeId && d.requestedSeats > 0 ? [{ ...d, routeId: d.routeId }] : []))
+    // Not by size: that changes while the driver is still answering.
+    .sort(
+      (a, b) =>
+        comparePlainText(a.origin, b.origin) ||
+        comparePlainText(a.destination, b.destination) ||
+        comparePlainText(a.routeId, b.routeId),
+    );
+  if (queues.length === 0) return end(t.noQueues);
+
+  const queue = askPagedChoice(steps, queues, t.chooseQueue, t.more, (d, num) =>
+    t.queueLine(num, d.origin, d.destination, d.requestedSeats),
+  );
+  const depDate = askDepartureTime(steps, dateStr, t, now);
+  const vehicle = askVehicle(steps, ownVehicles, depDate, t, now);
+  if (!vehicle) return end(t.noValidVehicle);
+
+  const summary = [
+    `${queue.origin} -> ${queue.destination} ${formatShortDateTimeEat(depDate)}`,
+    `${vehicle.plateNo} (${vehicle.seatCapacity})`,
+  ].join('\n');
+  const prompt = t.confirmQueueRequest(summary, queue.requestedSeats);
+  if (!askConfirmed(steps, prompt, summary, driver.phone, sessionId, now)) {
+    return end(t.nothingChanged);
+  }
+  // Keys after the last answer mean the call had already ended: never act again.
+  if (steps.remainingTokens().length > 0) return end(t.invalidOption);
+
+  await createQueueRequest(driver.id, {
+    routeId: queue.routeId,
+    vehicleId: vehicle.id,
+    plannedDeparture: depDate.toISOString(),
+    channel: 'USSD',
+  });
+  return end(t.queueRequested(summary));
+}
+
+async function handleMyQueueRequests(
+  steps: UssdSteps,
+  driver: { id: string; phone: string },
+  sessionId: string,
+  lang: LanguageCode,
+  t: UssdMessages,
+  now: Date,
+): Promise<UssdResponsePayload> {
+  const end = (text: string) => makeUssdResponse(sessionId, 'END', text, lang);
+  const coming = (await listDriverQueueRequests(driver.id))
+    .filter((r) => r.status !== 'Cancelled' && new Date(r.plannedDeparture).getTime() > now.getTime())
+    .sort(
+      (a, b) =>
+        comparePlainText(a.plannedDeparture, b.plannedDeparture) || comparePlainText(a.id, b.id),
+    );
+  if (coming.length === 0) return end(t.noQueueRequests);
+
+  const describe = (r: (typeof coming)[number]) =>
+    `${r.origin}->${r.destination} ${formatShortDateTimeEat(r.plannedDeparture)}`;
+  const chosen = askPagedChoice(
+    steps,
+    coming,
+    t.chooseQueueRequest,
+    t.more,
+    (r, num) => `${num}. ${describe(r)} | ${t.queueRequestStatuses[r.status]}`,
+    DISPLAY_PAGE_SIZE,
+  );
+  if (chosen.status !== 'Pending') return end(t.errors.QUEUE_REQUEST_CLOSED);
+
+  const line = describe(chosen);
+  const prompt = t.confirmQueueCancel(line);
+  if (!askConfirmed(steps, prompt, `cancel ${chosen.id}`, driver.phone, sessionId, now)) {
+    return end(t.nothingChanged);
+  }
+  if (steps.remainingTokens().length > 0) return end(t.invalidOption);
+
+  await cancelQueueRequest(driver.id, chosen.id, 'USSD');
+  return end(t.queueRequestCancelled);
+}
+
 export async function runDriverMenu(params: RunDriverMenuParams): Promise<UssdResponsePayload> {
   const { driver, tokens, lang, sessionId } = params;
   const t = params.t ?? USSD_STRINGS[lang];
@@ -713,7 +855,7 @@ export async function runDriverMenu(params: RunDriverMenuParams): Promise<UssdRe
   steps.markMenu();
 
   try {
-    const action = steps.ask(t.driverMenu, parseChoice(4));
+    const action = steps.ask(t.driverMenu, parseChoice(5));
 
     if (action === 1) {
       return await handleDemandAction(steps, sessionId, lang, t, now);
@@ -732,6 +874,9 @@ export async function runDriverMenu(params: RunDriverMenuParams): Promise<UssdRe
     }
     if (action === 3) {
       return await handleMyTripsAction(steps, driver, sessionId, lang, t, now);
+    }
+    if (action === 5) {
+      return await handleQueueAction(steps, driver, sessionId, lang, t, now);
     }
     return await handleDelayOrCancelAction(steps, driver, sessionId, lang, t, now);
   } catch (err) {

@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'1e6b652b19473f8a03c3b2a96e8fb80fe8d970b309a8b29da96b8e2e33d89992'>;
+  StorageHashBase<'f97d00b3aff41f768f2d71ed1e179aeabac7e78ddedae9f911452bad7dea6b89'>;
 export type ExecutionHash =
-  ExecutionHashBase<'68a108ac12a3a157bce65f093554ff291aa59e13dea221703b591b7519d108f1'>;
+  ExecutionHashBase<'14362c2b1462d5e1bc831d6a29c65b8eb93049d9e6a401acf4b366d04f36021b'>;
 export type ProfileHash =
   ProfileHashBase<'acce1918cc027c4643d54a338c3244818bcb05a68c5bf3bee655dc1ed12e8310'>;
 
@@ -313,6 +313,16 @@ type FieldTypeOverrides = {
           readonly input: 'Paid' | 'Pending' | 'RefundPending' | 'Refunded';
         };
       };
+      readonly QueueRequest: {
+        readonly channel: {
+          readonly output: 'Web' | 'Mobile' | 'USSD' | 'WalkIn';
+          readonly input: 'Web' | 'Mobile' | 'USSD' | 'WalkIn';
+        };
+        readonly status: {
+          readonly output: 'Pending' | 'Approved' | 'Rejected' | 'Cancelled';
+          readonly input: 'Pending' | 'Approved' | 'Rejected' | 'Cancelled';
+        };
+      };
       readonly RegionalManager: {
         readonly preferredLang: {
           readonly output: 'EN' | 'AM' | 'AO';
@@ -444,6 +454,16 @@ type ColumnTypeOverrides = {
       readonly status: {
         readonly output: 'Paid' | 'Pending' | 'RefundPending' | 'Refunded';
         readonly input: 'Paid' | 'Pending' | 'RefundPending' | 'Refunded';
+      };
+    };
+    readonly QueueRequest: {
+      readonly channel: {
+        readonly output: 'Web' | 'Mobile' | 'USSD' | 'WalkIn';
+        readonly input: 'Web' | 'Mobile' | 'USSD' | 'WalkIn';
+      };
+      readonly status: {
+        readonly output: 'Pending' | 'Approved' | 'Rejected' | 'Cancelled';
+        readonly input: 'Pending' | 'Approved' | 'Rejected' | 'Cancelled';
       };
     };
     readonly RegionalManager: {
@@ -594,11 +614,13 @@ export namespace Models {
     preferredLang: FieldOutputTypes['public']['Driver']['preferredLang'];
     registeredByOperatorId: FieldOutputTypes['public']['Driver']['registeredByOperatorId'];
     updatedAt: FieldOutputTypes['public']['Driver']['updatedAt'];
+    queueRequests: public_QueueRequest[];
     registeredByOperator: public_StationOperator;
     settlements: public_DriverSettlement[];
     trips: public_Trip[];
     vehicles: public_Vehicle[];
-    readonly [RelationKeys]?: 'registeredByOperator' | 'settlements' | 'trips' | 'vehicles';
+    readonly [RelationKeys]?:
+      'queueRequests' | 'registeredByOperator' | 'settlements' | 'trips' | 'vehicles';
   };
   export type public_DriverSettlement = {
     amount: FieldOutputTypes['public']['DriverSettlement']['amount'];
@@ -658,6 +680,31 @@ export namespace Models {
     collectedByOperator: public_StationOperator | null;
     reservation: public_Reservation;
     readonly [RelationKeys]?: 'collectedByOperator' | 'reservation';
+  };
+  export type public_QueueRequest = {
+    channel: FieldOutputTypes['public']['QueueRequest']['channel'];
+    createdAt: FieldOutputTypes['public']['QueueRequest']['createdAt'];
+    decidedAt: FieldOutputTypes['public']['QueueRequest']['decidedAt'];
+    decidedByOperatorId: FieldOutputTypes['public']['QueueRequest']['decidedByOperatorId'];
+    driverId: FieldOutputTypes['public']['QueueRequest']['driverId'];
+    id: FieldOutputTypes['public']['QueueRequest']['id'];
+    plannedDeparture: FieldOutputTypes['public']['QueueRequest']['plannedDeparture'];
+    rejectionReason: FieldOutputTypes['public']['QueueRequest']['rejectionReason'];
+    routeId: FieldOutputTypes['public']['QueueRequest']['routeId'];
+    stationId: FieldOutputTypes['public']['QueueRequest']['stationId'];
+    status: FieldOutputTypes['public']['QueueRequest']['status'];
+    tripId: FieldOutputTypes['public']['QueueRequest']['tripId'];
+    updatedAt: FieldOutputTypes['public']['QueueRequest']['updatedAt'];
+    vehicleId: FieldOutputTypes['public']['QueueRequest']['vehicleId'];
+    waitingSeats: FieldOutputTypes['public']['QueueRequest']['waitingSeats'];
+    decidedByOperator: public_StationOperator | null;
+    driver: public_Driver;
+    route: public_Route;
+    station: public_Station;
+    trip: public_Trip | null;
+    vehicle: public_Vehicle;
+    readonly [RelationKeys]?:
+      'decidedByOperator' | 'driver' | 'route' | 'station' | 'trip' | 'vehicle';
   };
   export type public_Region = {
     code: FieldOutputTypes['public']['Region']['code'];
@@ -722,11 +769,17 @@ export namespace Models {
     updatedByFederalId: FieldOutputTypes['public']['Route']['updatedByFederalId'];
     destinationStation: public_Station;
     originStation: public_Station;
+    queueRequests: public_QueueRequest[];
     tripRequests: public_TripRequest[];
     trips: public_Trip[];
     updatedByFederal: public_FederalManager | null;
     readonly [RelationKeys]?:
-      'destinationStation' | 'originStation' | 'tripRequests' | 'trips' | 'updatedByFederal';
+      | 'destinationStation'
+      | 'originStation'
+      | 'queueRequests'
+      | 'tripRequests'
+      | 'trips'
+      | 'updatedByFederal';
   };
   export type public_Station = {
     city: FieldOutputTypes['public']['Station']['city'];
@@ -739,11 +792,18 @@ export namespace Models {
     destinationRoutes: public_Route[];
     operators: public_StationOperator[];
     originRoutes: public_Route[];
+    queueRequests: public_QueueRequest[];
     region: public_Region;
     stationManagers: public_StationManager[];
     trips: public_Trip[];
     readonly [RelationKeys]?:
-      'destinationRoutes' | 'operators' | 'originRoutes' | 'region' | 'stationManagers' | 'trips';
+      | 'destinationRoutes'
+      | 'operators'
+      | 'originRoutes'
+      | 'queueRequests'
+      | 'region'
+      | 'stationManagers'
+      | 'trips';
   };
   export type public_StationManager = {
     createdAt: FieldOutputTypes['public']['StationManager']['createdAt'];
@@ -781,6 +841,7 @@ export namespace Models {
     approvals: public_Approval[];
     assignedStation: public_Station;
     driverSettlements: public_DriverSettlement[];
+    queueRequestDecisions: public_QueueRequest[];
     registeredByManager: public_StationManager;
     registeredDrivers: public_Driver[];
     walkInPayments: public_Payment[];
@@ -788,6 +849,7 @@ export namespace Models {
       | 'approvals'
       | 'assignedStation'
       | 'driverSettlements'
+      | 'queueRequestDecisions'
       | 'registeredByManager'
       | 'registeredDrivers'
       | 'walkInPayments';
@@ -810,6 +872,7 @@ export namespace Models {
     approval: public_Approval | null;
     driver: public_Driver;
     flags: public_TripFlag[];
+    queueRequest: public_QueueRequest | null;
     reservations: public_Reservation[];
     route: public_Route;
     settlements: public_DriverSettlement[];
@@ -819,6 +882,7 @@ export namespace Models {
       | 'approval'
       | 'driver'
       | 'flags'
+      | 'queueRequest'
       | 'reservations'
       | 'route'
       | 'settlements'
@@ -865,8 +929,9 @@ export namespace Models {
     suspensionReason: FieldOutputTypes['public']['Vehicle']['suspensionReason'];
     updatedAt: FieldOutputTypes['public']['Vehicle']['updatedAt'];
     driver: public_Driver;
+    queueRequests: public_QueueRequest[];
     trips: public_Trip[];
-    readonly [RelationKeys]?: 'driver' | 'trips';
+    readonly [RelationKeys]?: 'driver' | 'queueRequests' | 'trips';
   };
 }
 
@@ -880,6 +945,7 @@ export declare const models: {
     FederalManager: Models.public_FederalManager;
     Passenger: Models.public_Passenger;
     Payment: Models.public_Payment;
+    QueueRequest: Models.public_QueueRequest;
     Region: Models.public_Region;
     RegionalManager: Models.public_RegionalManager;
     Reservation: Models.public_Reservation;
@@ -1719,6 +1785,217 @@ type ContractBase = Omit<
                   readonly target: {
                     readonly namespaceId: 'public' & NamespaceId;
                     readonly tableName: 'Reservation';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
+            readonly QueueRequest: {
+              columns: {
+                readonly channel: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly decidedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly decidedByOperatorId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly driverId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly plannedDeparture: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly rejectionReason: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly routeId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly stationId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly status: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'Pending'>;
+                  };
+                  readonly many: false;
+                };
+                readonly tripId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly vehicleId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly waitingSeats: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [{ readonly columns: readonly ['tripId'] }];
+              indexes: readonly [
+                {
+                  readonly name: 'QueueRequest_decidedByOperatorId_idx_3719d5d6';
+                  readonly prefix: 'QueueRequest_decidedByOperatorId_idx';
+                  readonly columns: readonly ['decidedByOperatorId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'QueueRequest_driverId_idx_8eed3317';
+                  readonly prefix: 'QueueRequest_driverId_idx';
+                  readonly columns: readonly ['driverId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'QueueRequest_routeId_idx_91ae2fd6';
+                  readonly prefix: 'QueueRequest_routeId_idx';
+                  readonly columns: readonly ['routeId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'QueueRequest_stationId_idx_0626a60c';
+                  readonly prefix: 'QueueRequest_stationId_idx';
+                  readonly columns: readonly ['stationId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'QueueRequest_vehicleId_idx_e2df58fc';
+                  readonly prefix: 'QueueRequest_vehicleId_idx';
+                  readonly columns: readonly ['vehicleId'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'QueueRequest';
+                    readonly columns: readonly ['decidedByOperatorId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'StationOperator';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'QueueRequest';
+                    readonly columns: readonly ['driverId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Driver';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'QueueRequest';
+                    readonly columns: readonly ['routeId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Route';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'QueueRequest';
+                    readonly columns: readonly ['stationId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Station';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'QueueRequest';
+                    readonly columns: readonly ['vehicleId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Vehicle';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'QueueRequest';
+                    readonly columns: readonly ['tripId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Trip';
                     readonly columns: readonly ['id'];
                   };
                 },
@@ -3068,6 +3345,10 @@ type ContractBase = Omit<
               readonly kind: 'valueSet';
               readonly values: readonly ['Paid', 'Pending', 'RefundPending', 'Refunded'];
             };
+            readonly QueueRequestStatus: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['Pending', 'Approved', 'Rejected', 'Cancelled'];
+            };
             readonly ReservationStatus: {
               readonly kind: 'valueSet';
               readonly values: readonly ['Locked', 'Confirmed', 'Cancelled', 'Expired'];
@@ -3122,6 +3403,10 @@ type ContractBase = Omit<
     };
     readonly Passenger: { readonly namespace: 'public' & NamespaceId; readonly model: 'Passenger' };
     readonly Payment: { readonly namespace: 'public' & NamespaceId; readonly model: 'Payment' };
+    readonly QueueRequest: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'QueueRequest';
+    };
     readonly Region: { readonly namespace: 'public' & NamespaceId; readonly model: 'Region' };
     readonly RegionalManager: {
       readonly namespace: 'public' & NamespaceId;
@@ -3477,6 +3762,17 @@ type ContractBase = Omit<
               };
             };
             readonly relations: {
+              readonly queueRequests: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'QueueRequest';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['driverId'];
+                };
+              };
               readonly registeredByOperator: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -3923,6 +4219,178 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly QueueRequest: {
+            readonly fields: {
+              readonly channel: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly decidedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly decidedByOperatorId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly driverId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly plannedDeparture: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly rejectionReason: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly routeId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly stationId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly status: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly tripId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly vehicleId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly waitingSeats: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+            };
+            readonly relations: {
+              readonly decidedByOperator: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'StationOperator';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['decidedByOperatorId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly driver: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Driver';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['driverId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly route: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Route';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['routeId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly station: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Station';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['stationId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly trip: {
+                readonly to: { readonly namespace: 'public' & NamespaceId; readonly model: 'Trip' };
+                readonly cardinality: 'N:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['tripId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly vehicle: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Vehicle';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['vehicleId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'QueueRequest';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly channel: { readonly column: 'channel' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly decidedAt: { readonly column: 'decidedAt' };
+                readonly decidedByOperatorId: { readonly column: 'decidedByOperatorId' };
+                readonly driverId: { readonly column: 'driverId' };
+                readonly id: { readonly column: 'id' };
+                readonly plannedDeparture: { readonly column: 'plannedDeparture' };
+                readonly rejectionReason: { readonly column: 'rejectionReason' };
+                readonly routeId: { readonly column: 'routeId' };
+                readonly stationId: { readonly column: 'stationId' };
+                readonly status: { readonly column: 'status' };
+                readonly tripId: { readonly column: 'tripId' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly vehicleId: { readonly column: 'vehicleId' };
+                readonly waitingSeats: { readonly column: 'waitingSeats' };
+              };
+            };
+          };
           readonly Region: {
             readonly fields: {
               readonly code: {
@@ -4324,6 +4792,17 @@ type ContractBase = Omit<
                   readonly targetFields: readonly ['id'];
                 };
               };
+              readonly queueRequests: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'QueueRequest';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['routeId'];
+                };
+              };
               readonly tripRequests: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -4444,6 +4923,17 @@ type ContractBase = Omit<
                 readonly on: {
                   readonly localFields: readonly ['id'];
                   readonly targetFields: readonly ['originStationId'];
+                };
+              };
+              readonly queueRequests: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'QueueRequest';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['stationId'];
                 };
               };
               readonly region: {
@@ -4718,6 +5208,17 @@ type ContractBase = Omit<
                   readonly targetFields: readonly ['operatorId'];
                 };
               };
+              readonly queueRequestDecisions: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'QueueRequest';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['decidedByOperatorId'];
+                };
+              };
               readonly registeredByManager: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -4887,6 +5388,18 @@ type ContractBase = Omit<
                   readonly model: 'TripFlag';
                 };
                 readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['tripId'];
+                };
+              };
+              readonly queueRequest: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'QueueRequest';
+                };
+                readonly cardinality: '1:1';
+                readonly nullable: true;
                 readonly on: {
                   readonly localFields: readonly ['id'];
                   readonly targetFields: readonly ['tripId'];
@@ -5216,6 +5729,17 @@ type ContractBase = Omit<
                   readonly targetFields: readonly ['id'];
                 };
               };
+              readonly queueRequests: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'QueueRequest';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['vehicleId'];
+                };
+              };
               readonly trips: {
                 readonly to: { readonly namespace: 'public' & NamespaceId; readonly model: 'Trip' };
                 readonly cardinality: '1:N';
@@ -5282,6 +5806,15 @@ type ContractBase = Omit<
               { readonly name: 'Pending'; readonly value: 'Pending' },
               { readonly name: 'RefundPending'; readonly value: 'RefundPending' },
               { readonly name: 'Refunded'; readonly value: 'Refunded' },
+            ];
+          };
+          readonly QueueRequestStatus: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'Pending'; readonly value: 'Pending' },
+              { readonly name: 'Approved'; readonly value: 'Approved' },
+              { readonly name: 'Rejected'; readonly value: 'Rejected' },
+              { readonly name: 'Cancelled'; readonly value: 'Cancelled' },
             ];
           };
           readonly ReservationStatus: {
@@ -5356,6 +5889,12 @@ type ContractBase = Omit<
             { readonly name: 'Pending'; readonly value: 'Pending' },
             { readonly name: 'RefundPending'; readonly value: 'RefundPending' },
             { readonly name: 'Refunded'; readonly value: 'Refunded' },
+          ];
+          readonly QueueRequestStatus: readonly [
+            { readonly name: 'Pending'; readonly value: 'Pending' },
+            { readonly name: 'Approved'; readonly value: 'Approved' },
+            { readonly name: 'Rejected'; readonly value: 'Rejected' },
+            { readonly name: 'Cancelled'; readonly value: 'Cancelled' },
           ];
           readonly ReservationStatus: readonly [
             { readonly name: 'Locked'; readonly value: 'Locked' },
@@ -5556,6 +6095,31 @@ type ContractBase = Omit<
           };
           readonly ref: {
             readonly entry: 'Payment';
+            readonly field: 'updatedAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv4'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'QueueRequest';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'QueueRequest';
             readonly field: 'updatedAt';
             readonly namespace: 'public';
           };

@@ -260,7 +260,7 @@ export async function listDriverTrips(driverId: string, query: DriverTripsQueryI
   return items;
 }
 
-interface TripTimeInterval {
+export interface TripTimeInterval {
   startMs: number;
   endMs: number;
 }
@@ -279,7 +279,7 @@ interface AnnouncedTripSpec {
   leg?: 'going' | 'return';
 }
 
-interface CreatedTripRow {
+export interface CreatedTripRow {
   id: string;
   routeId: string;
   stationId: string;
@@ -518,65 +518,77 @@ function mapAnnouncedTripResponse(params: {
   };
 }
 
-export async function announceDriverTrip(driverId: string, input: AnnounceTripInput) {
-  const now = new Date();
-  const {
-    depDate,
-    vehicle,
-    offeredSeats,
-    route,
-    originStation,
-    destinationStation,
-    officialFareEtb,
-  } = await validateAnnounceTripBase(driverId, input, now);
+export type SingleTripPlan = Awaited<ReturnType<typeof planSingleTrip>>;
 
-  const newStartMs = depDate.getTime();
-  const newDurationMs = calculateTripDurationMs(
-    route.distanceKm,
+/** Checks everything about one trip that does not depend on the driver's other trips. */
+export async function planSingleTrip(driverId: string, input: AnnounceTripInput, now: Date) {
+  const base = await validateAnnounceTripBase(driverId, input, now);
+  const startMs = base.depDate.getTime();
+  const durationMs = calculateTripDurationMs(
+    base.route.distanceKm,
     env.TRIP_AVERAGE_SPEED_KMH,
     env.TRIP_DEFAULT_DURATION_MINUTES,
   );
-  const newInterval: TripTimeInterval = {
-    startMs: newStartMs,
-    endMs: newStartMs + newDurationMs,
-  };
+  const interval: TripTimeInterval = { startMs, endMs: startMs + durationMs };
+  return { ...base, driverId, channel: input.channel, now, interval };
+}
 
-  const created = await db.transaction(async (tx) => {
-    // Update the driver row first so concurrent announcements for this driver serialize on the row lock.
-    await tx.orm.public.Driver.where({ id: driverId }).update({ updatedAt: now });
+/** Locks the driver row, so everything that books this driver's time runs one after another. */
+export async function lockDriver(tx: DbExecutor, driverId: string, now: Date): Promise<void> {
+  await tx.orm.public.Driver.where({ id: driverId }).update({ updatedAt: now });
+}
 
-    await assertNoTripOverlap(tx, driverId, vehicle.id, [newInterval]);
+export async function assertSingleTripFits(tx: DbExecutor, plan: SingleTripPlan): Promise<void> {
+  await assertNoTripOverlap(tx, plan.driverId, plan.vehicle.id, [plan.interval]);
+}
 
-    const [trip] = await createAndAuditAnnouncedTrips(tx, [
-      {
-        routeId: route.id,
-        stationId: route.originStationId,
-        driverId,
-        vehicleId: vehicle.id,
-        plateNo: vehicle.plateNo,
-        plannedDeparture: depDate,
-        offeredSeats,
-        officialFareEtb,
-        channel: input.channel,
-        now,
-      },
-    ]);
+/** Creates the planned trip. The caller must hold the driver lock. */
+export async function createSingleTrip(
+  tx: DbExecutor,
+  plan: SingleTripPlan,
+): Promise<CreatedTripRow> {
+  await assertSingleTripFits(tx, plan);
 
-    if (!trip) {
-      throw new Error('Failed to create announced trip');
-    }
+  const [trip] = await createAndAuditAnnouncedTrips(tx, [
+    {
+      routeId: plan.route.id,
+      stationId: plan.route.originStationId,
+      driverId: plan.driverId,
+      vehicleId: plan.vehicle.id,
+      plateNo: plan.vehicle.plateNo,
+      plannedDeparture: plan.depDate,
+      offeredSeats: plan.offeredSeats,
+      officialFareEtb: plan.officialFareEtb,
+      channel: plan.channel,
+      now: plan.now,
+    },
+  ]);
 
-    return trip;
-  });
+  if (!trip) {
+    throw new Error('Failed to create announced trip');
+  }
 
+  return trip;
+}
+
+export function toAnnouncedTripView(plan: SingleTripPlan, trip: CreatedTripRow) {
   return mapAnnouncedTripResponse({
-    trip: created,
-    originStation,
-    destinationStation,
-    vehicle,
-    offeredSeats,
-    officialFareEtb,
+    trip,
+    originStation: plan.originStation,
+    destinationStation: plan.destinationStation,
+    vehicle: plan.vehicle,
+    offeredSeats: plan.offeredSeats,
+    officialFareEtb: plan.officialFareEtb,
   });
+}
+
+export async function announceDriverTrip(driverId: string, input: AnnounceTripInput) {
+  const plan = await planSingleTrip(driverId, input, new Date());
+  const created = await db.transaction(async (tx) => {
+    await lockDriver(tx, driverId, plan.now);
+    return createSingleTrip(tx, plan);
+  });
+  return toAnnouncedTripView(plan, created);
 }
 
 export async function announceDriverRoundTrip(driverId: string, input: AnnounceRoundTripInput) {

@@ -161,6 +161,25 @@ export function formatDriverTripAnnouncedSms(params: {
   }
 }
 
+export function formatQueueRequestRejectedSms(params: {
+  lang: LanguageCode;
+  origin: string;
+  destination: string;
+  plannedDeparture: Date | string;
+  reason: string;
+}): string {
+  const dep = formatDepartureShort(params.plannedDeparture);
+  switch (params.lang) {
+    case 'AM':
+      return `ሳፋር (*842#): ${params.origin} -> ${params.destination} (${dep}) ወረፋውን ለመውሰድ ያቀረቡት ጥያቄ ውድቅ ሆኗል። ምክንያት: ${params.reason}።`;
+    case 'AO':
+      return `Safar (*842#): Gaaffiin hiriira ${params.origin} -> ${params.destination} (${dep}) fudhachuuf dhiyeessitan hin fudhatamne. Sababa: ${params.reason}.`;
+    case 'EN':
+    default:
+      return `Safar (*842#): Your request to take the queue ${params.origin} -> ${params.destination} (${dep}) was rejected. Reason: ${params.reason}.`;
+  }
+}
+
 type SmsSenderOverride = (params: SendSmsParams) => Promise<DispatchedSms>;
 let smsSenderOverride: SmsSenderOverride | null = null;
 

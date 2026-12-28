@@ -304,6 +304,9 @@ export async function cleanupOrphanedTestRegions(): Promise<void> {
     for (const tr of tripRequests) {
       await db.orm.public.TripRequest.where({ id: tr.id }).delete();
     }
+    for (const routeId of routeIds) {
+      await db.orm.public.QueueRequest.where({ routeId }).deleteAll();
+    }
     const approvals = (await db.orm.public.Approval.all()).filter(
       (a) => tripIds.has(a.tripId) || operatorIds.has(a.operatorId),
     );
@@ -401,6 +404,13 @@ export async function cleanupDriverTestFixtures(fx: DriverTestFixtures): Promise
   await db.orm.public.TripRequest.where({ passengerId: fx.passengerId }).deleteAll();
   await db.orm.public.TripRequest.where({ routeId: fx.outboundRouteId }).deleteAll();
   await db.orm.public.TripRequest.where({ routeId: fx.returnRouteId }).deleteAll();
+
+  for (const routeId of [fx.outboundRouteId, fx.returnRouteId]) {
+    for (const q of await db.orm.public.QueueRequest.where({ routeId }).all()) {
+      await db.orm.public.AuditLog.where({ entityId: q.id }).deleteAll();
+    }
+    await db.orm.public.QueueRequest.where({ routeId }).deleteAll();
+  }
 
   for (const tId of tripIds) {
     await db.orm.public.Approval.where({ tripId: tId }).deleteAll();
