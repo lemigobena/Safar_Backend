@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {
+  getWebhookSecret,
   initiateMobileMoneyPayment,
   parseWebhookPayload,
   verifyWebhookSignature,
@@ -7,10 +8,14 @@ import {
 import type { MobileMoneyProvider } from '../../adapters/mobileMoney.adapter.js';
 import { sendTicketReceiptSms } from '../../adapters/ussdSms.adapter.js';
 import { db } from '../../config/db.js';
+import { env } from '../../config/env.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
 import { isReservationLockExpired } from '../reservations/reservations.service.js';
-import type { InitiatePaymentInput } from './payments.schema.js';
+import type {
+  InitiatePaymentInput,
+  SimulatePaymentConfirmInput,
+} from './payments.schema.js';
 
 const BLOCKED_PASSENGER_METHODS = new Set([
   'PAY_AT_STATION',
@@ -669,4 +674,69 @@ export async function getPassengerRefunds(passengerId: string) {
   }
 
   return refunds;
+}
+
+/**
+ * Dev/sandbox-only USSD push confirmation simulator.
+ * Verifies passenger ownership, signs a real HMAC-SHA256 webhook payload, and
+ * delegates straight to `processMobileMoneyWebhook` so production confirmation,
+ * locking, idempotency, audit logging, and SMS delivery all execute identically.
+ */
+export async function simulatePassengerPaymentConfirm(
+  txRef: string,
+  passengerId: string,
+  input: SimulatePaymentConfirmInput,
+) {
+  if (env.NODE_ENV === 'production') {
+    throw Errors.forbidden(
+      'SIMULATOR_DISABLED',
+      'Payment push simulation is disabled in production',
+    );
+  }
+
+  const payment = await db.orm.public.Payment.where({ txRef })
+    .include('reservation')
+    .first();
+
+  if (!payment || !payment.reservation) {
+    throw Errors.notFound('PAYMENT_NOT_FOUND', `No payment found for txRef '${txRef}'`);
+  }
+
+  if (payment.reservation.passengerId !== passengerId) {
+    throw Errors.forbidden(
+      'PAYMENT_ACCESS_DENIED',
+      'You can only confirm your own pending payments',
+    );
+  }
+
+  if (input.decision === 'APPROVE' && input.pin === undefined) {
+    throw Errors.badRequest(
+      'PIN_REQUIRED',
+      'Enter a simulated 4-6 digit PIN to approve payment',
+    );
+  }
+
+  const prefix = input.provider === 'TELEBIRR' ? 'TB' : 'CBE';
+  const webhookPayload = {
+    txRef,
+    providerRef: `${prefix}-SIM-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+    status: input.decision === 'APPROVE' ? 'PAID' : 'FAILED',
+    amount: decimalToNumber(payment.amount),
+    currency: 'ETB',
+    paidAt: new Date().toISOString(),
+    ...(input.decision === 'DECLINE' ? { reason: 'Cancelled by passenger in USSD prompt' } : {}),
+  };
+
+  const rawBody = Buffer.from(JSON.stringify(webhookPayload), 'utf8');
+  const signature = crypto
+    .createHmac('sha256', getWebhookSecret(input.provider))
+    .update(rawBody)
+    .digest('hex');
+
+  return processMobileMoneyWebhook({
+    provider: input.provider,
+    rawBody,
+    signatureHeader: signature,
+    body: webhookPayload,
+  });
 }
