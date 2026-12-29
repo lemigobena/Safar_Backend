@@ -2,6 +2,7 @@ import type { RequestHandler } from 'express';
 import { Errors, sendSuccess } from '../../utils/response.js';
 import type {
   CreateTripRequestInput,
+  PassengerDemandQuery,
   PassengerTicketsQuery,
   PassengerTripsQuery,
   RegisterPassengerInput,
@@ -9,10 +10,14 @@ import type {
   VerifyTicketQrInput,
 } from './passengers.schema.js';
 import {
+  listPassengerDemandNotifications,
+} from '../notifications/demandNotifications.service.js';
+import {
   createPassengerTripRequest,
   getPassengerProfile,
   getPassengerTickets,
   listActivePassengerRoutes,
+  listPassengerDemandSummary,
   listPassengerTripRequests,
   registerPassenger,
   searchPassengerTrips,
@@ -84,4 +89,18 @@ export const listTripRequestsHandler: RequestHandler = async (req, res) => {
   }
   const requests = await listPassengerTripRequests(req.user.id);
   sendSuccess(res, requests, 200);
+};
+
+export const listDemandHandler: RequestHandler = async (req, res) => {
+  const query = (req.validated?.query ?? req.query) as PassengerDemandQuery;
+  const items = await listPassengerDemandSummary(query);
+  sendSuccess(res, items, 200);
+};
+
+export const listNotificationsHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const items = await listPassengerDemandNotifications(req.user.id);
+  sendSuccess(res, items, 200);
 };

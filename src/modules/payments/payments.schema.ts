@@ -23,5 +23,18 @@ export const txRefParamsSchema = z
   })
   .strict();
 
+export const simulatePaymentConfirmSchema = z
+  .object({
+    provider: mobileMoneyProviderSchema.optional().default('TELEBIRR'),
+    decision: z.enum(['APPROVE', 'DECLINE']).optional().default('APPROVE'),
+    pin: z
+      .string()
+      .trim()
+      .regex(/^\d{4,6}$/, 'PIN must be 4 to 6 digits')
+      .optional(),
+  })
+  .strict();
+
 export type InitiatePaymentInput = z.infer<typeof initiatePaymentSchema>;
 export type TxRefParams = z.infer<typeof txRefParamsSchema>;
+export type SimulatePaymentConfirmInput = z.infer<typeof simulatePaymentConfirmSchema>;

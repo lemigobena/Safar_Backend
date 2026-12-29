@@ -6,6 +6,8 @@ import {
   createTripRequestHandler,
   getProfileHandler,
   getTicketsHandler,
+  listDemandHandler,
+  listNotificationsHandler,
   listRoutesHandler,
   listTripRequestsHandler,
   registerHandler,
@@ -15,6 +17,7 @@ import {
 } from './passengers.controller.js';
 import {
   createTripRequestSchema,
+  passengerDemandQuerySchema,
   passengerTicketsQuerySchema,
   passengerTripsQuerySchema,
   registerPassengerSchema,
@@ -26,6 +29,7 @@ const router = Router();
 
 router.post('/register', validate({ body: registerPassengerSchema }), registerHandler);
 router.get('/routes', listRoutesHandler);
+router.get('/demand', validate({ query: passengerDemandQuerySchema }), listDemandHandler);
 router.get('/trips', validate({ query: passengerTripsQuerySchema }), searchTripsHandler);
 
 router.post(
@@ -40,6 +44,12 @@ router.get(
   authenticate,
   requireRoles('PASSENGER'),
   listTripRequestsHandler,
+);
+router.get(
+  '/notifications',
+  authenticate,
+  requireRoles('PASSENGER'),
+  listNotificationsHandler,
 );
 
 router.get('/profile', authenticate, requireRoles('PASSENGER'), getProfileHandler);

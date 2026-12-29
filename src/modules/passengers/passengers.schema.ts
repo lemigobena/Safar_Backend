@@ -61,6 +61,23 @@ export const verifyTicketQrSchema = z
   })
   .strict();
 
+export const TWO_HOUR_WINDOW_KEYS = [
+  '00-02',
+  '02-04',
+  '04-06',
+  '06-08',
+  '08-10',
+  '10-12',
+  '12-14',
+  '14-16',
+  '16-18',
+  '18-20',
+  '20-22',
+  '22-24',
+] as const;
+
+export const tripTimeWindowSchema = z.enum(TWO_HOUR_WINDOW_KEYS);
+
 export const createTripRequestSchema = z
   .object({
     routeId: z.string().uuid('routeId must be a valid UUID'),
@@ -71,6 +88,7 @@ export const createTripRequestSchema = z
         (val) => !Number.isNaN(Date.parse(val)),
         'requestedDate must be a valid ISO date (YYYY-MM-DD or ISO-8601 timestamp)',
       ),
+    timeWindow: tripTimeWindowSchema.optional(),
     seatsRequested: z.coerce
       .number()
       .int('seatsRequested must be an integer')
@@ -82,9 +100,24 @@ export const createTripRequestSchema = z
   })
   .strict();
 
+export const passengerDemandQuerySchema = z
+  .object({
+    routeId: z.string().uuid('routeId must be a valid UUID').optional(),
+    date: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be formatted as YYYY-MM-DD')
+      .optional(),
+    timeWindow: tripTimeWindowSchema.optional(),
+    origin: z.string().trim().min(1).max(120).optional(),
+    destination: z.string().trim().min(1).max(120).optional(),
+  })
+  .strict();
+
 export type RegisterPassengerInput = z.infer<typeof registerPassengerSchema>;
 export type PassengerTripsQuery = z.infer<typeof passengerTripsQuerySchema>;
 export type UpdatePassengerProfileInput = z.infer<typeof updatePassengerProfileSchema>;
 export type PassengerTicketsQuery = z.infer<typeof passengerTicketsQuerySchema>;
 export type VerifyTicketQrInput = z.infer<typeof verifyTicketQrSchema>;
 export type CreateTripRequestInput = z.infer<typeof createTripRequestSchema>;
+export type PassengerDemandQuery = z.infer<typeof passengerDemandQuerySchema>;

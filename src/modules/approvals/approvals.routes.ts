@@ -8,6 +8,7 @@ import {
   createApprovalHandler,
   getApprovalHandler,
   listFlaggedHandler,
+  notifyDemandHandler,
 } from './approvals.controller.js';
 import {
   correctFlagSchema,
@@ -42,6 +43,12 @@ approvalsRouter.post(
   requireStationScope,
   validate({ params: flagIdParamsSchema, body: correctFlagSchema }),
   correctFlagHandler
+);
+
+approvalsRouter.post(
+  '/:tripId/notify-demand',
+  requireRoles('STATION_OPERATOR', 'STATION_MANAGER'),
+  notifyDemandHandler
 );
 
 approvalsRouter.get(

@@ -1,5 +1,14 @@
 import bcrypt from 'bcryptjs';
 import { db } from '../../config/db.js';
+import {
+  addDaysToEthiopianDate,
+  ethiopianDateHourToInstant,
+  getEthiopianDate,
+  getEthiopianDayBounds,
+  getEthiopianHour,
+  getEthiopianWindowSlot,
+  isValidEthiopianDate,
+} from '../../utils/ethiopianTime.js';
 import { signAccessToken, signQrTicket, verifyQrTicket } from '../../utils/jwt.js';
 import type { SignedQrResult } from '../../utils/jwt.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
@@ -8,11 +17,14 @@ import { logAudit } from '../audit/audit.service.js';
 import { toSafePassenger } from '../auth/auth.service.js';
 import type {
   CreateTripRequestInput,
+  PassengerDemandQuery,
   PassengerTicketsQuery,
   PassengerTripsQuery,
   RegisterPassengerInput,
   UpdatePassengerProfileInput,
 } from './passengers.schema.js';
+
+export const MAX_TRIP_REQUEST_DAYS_AHEAD = 2;
 
 const BOOKABLE_TRIP_STATUSES = new Set(['Announced', 'Boarding', 'Delayed']);
 
@@ -480,23 +492,63 @@ export async function createPassengerTripRequest(
   passengerId: string,
   input: CreateTripRequestInput,
 ) {
-  const parsedDate = new Date(
-    /^\d{4}-\d{2}-\d{2}$/.test(input.requestedDate)
-      ? `${input.requestedDate}T00:00:00.000Z`
-      : input.requestedDate,
-  );
+  const now = new Date();
+  const isBareDate = /^\d{4}-\d{2}-\d{2}$/.test(input.requestedDate);
+  let targetDateEat: string;
+  let windowStartHour: number;
 
-  if (Number.isNaN(parsedDate.getTime())) {
-    throw Errors.badRequest('INVALID_REQUEST_DATE', 'requestedDate is invalid');
+  if (isBareDate) {
+    if (!isValidEthiopianDate(input.requestedDate)) {
+      throw Errors.badRequest('INVALID_REQUEST_DATE', 'requestedDate is invalid');
+    }
+    targetDateEat = input.requestedDate;
+    windowStartHour = input.timeWindow ? Number(input.timeWindow.slice(0, 2)) : 0;
+  } else {
+    const parsedInstant = new Date(input.requestedDate);
+    if (Number.isNaN(parsedInstant.getTime())) {
+      throw Errors.badRequest('INVALID_REQUEST_DATE', 'requestedDate is invalid');
+    }
+    targetDateEat = getEthiopianDate(parsedInstant);
+    windowStartHour = input.timeWindow
+      ? Number(input.timeWindow.slice(0, 2))
+      : Math.floor(getEthiopianHour(parsedInstant) / 2) * 2;
   }
 
-  const startOfTodayUtc = new Date();
-  startOfTodayUtc.setUTCHours(0, 0, 0, 0);
-  if (parsedDate.getTime() < startOfTodayUtc.getTime()) {
+  const todayEat = getEthiopianDate(now);
+  const maxDateEat = addDaysToEthiopianDate(todayEat, MAX_TRIP_REQUEST_DAYS_AHEAD);
+
+  if (targetDateEat < todayEat) {
     throw Errors.badRequest(
       'INVALID_REQUEST_DATE',
       'requestedDate cannot be in the past',
     );
+  }
+
+  if (targetDateEat > maxDateEat) {
+    throw Errors.badRequest(
+      'INVALID_REQUEST_DATE',
+      `Trip requests can only be made up to ${MAX_TRIP_REQUEST_DAYS_AHEAD} days in advance`,
+      { todayEat, maxDateEat, maxDaysAhead: MAX_TRIP_REQUEST_DAYS_AHEAD },
+    );
+  }
+
+  const parsedDate = ethiopianDateHourToInstant(targetDateEat, windowStartHour, 0);
+  const timeWindow = getEthiopianWindowSlot(parsedDate);
+
+  if (input.timeWindow) {
+    const windowEndHour = windowStartHour + 2;
+    const windowEnd =
+      windowEndHour === 24
+        ? ethiopianDateHourToInstant(addDaysToEthiopianDate(targetDateEat, 1), 0, 0)
+        : ethiopianDateHourToInstant(targetDateEat, windowEndHour, 0);
+
+    if (windowEnd.getTime() <= now.getTime()) {
+      throw Errors.badRequest(
+        'INVALID_TIME_WINDOW',
+        'Selected 2-hour time window has already passed for today',
+        { requestedDate: targetDateEat, timeWindow: timeWindow.key },
+      );
+    }
   }
 
   const request = await db.transaction(async (tx) => {
@@ -529,6 +581,8 @@ export async function createPassengerTripRequest(
         newValue: {
           routeId: route.id,
           requestedDate: parsedDate.toISOString(),
+          requestedDateEat: targetDateEat,
+          timeWindow: timeWindow.key,
           seatsRequested: created.seatsRequested,
           channel: created.channel,
         },
@@ -547,6 +601,8 @@ export async function createPassengerTripRequest(
       destination: route.destinationStation?.city ?? '',
       fareEtb: decimalToNumber(route.officialFare),
       requestedDate: created.requestedDate.toISOString(),
+      requestedDateEat: targetDateEat,
+      timeWindow,
       seatsRequested: created.seatsRequested,
       channel: created.channel,
       status: 'Pending' as const,
@@ -573,9 +629,124 @@ export async function listPassengerTripRequests(passengerId: string) {
     destination: req.route?.destinationStation?.city ?? '',
     fareEtb: req.route ? decimalToNumber(req.route.officialFare) : 0,
     requestedDate: req.requestedDate.toISOString(),
+    requestedDateEat: getEthiopianDate(req.requestedDate),
+    timeWindow: getEthiopianWindowSlot(req.requestedDate),
     seatsRequested: req.seatsRequested,
     channel: req.channel,
     status: 'Pending' as const,
     createdAt: req.createdAt.toISOString(),
   }));
+}
+
+export interface PassengerDemandSummaryItem {
+  routeId: string;
+  origin: string;
+  destination: string;
+  originStation: { id: string; name: string; city: string };
+  destinationStation: { id: string; name: string; city: string };
+  fareEtb: number;
+  dateEat: string;
+  timeWindow: { key: string; label: string };
+  requestCount: number;
+  totalSeatsRequested: number;
+}
+
+/**
+ * Returns anonymized aggregate passenger demand grouped by route, Ethiopian day,
+ * and 2-hour EAT time window across the active demand horizon (today..+2 days).
+ */
+export async function listPassengerDemandSummary(
+  query: PassengerDemandQuery,
+): Promise<PassengerDemandSummaryItem[]> {
+  const now = new Date();
+  const todayEat = getEthiopianDate(now);
+  const maxDateEat = addDaysToEthiopianDate(todayEat, MAX_TRIP_REQUEST_DAYS_AHEAD);
+
+  if (query.date && !isValidEthiopianDate(query.date)) {
+    throw Errors.badRequest('INVALID_REQUEST_DATE', 'date is not a valid calendar date');
+  }
+
+  const rangeStart = query.date
+    ? getEthiopianDayBounds(query.date).start
+    : getEthiopianDayBounds(todayEat).start;
+  const rangeEnd = query.date
+    ? getEthiopianDayBounds(query.date).end
+    : getEthiopianDayBounds(maxDateEat).end;
+
+  let dbQuery = db.orm.public.TripRequest.where((tr) => tr.requestedDate.gte(rangeStart)).where(
+    (tr) => tr.requestedDate.lt(rangeEnd),
+  );
+  if (query.routeId) {
+    dbQuery = dbQuery.where({ routeId: query.routeId });
+  }
+
+  const requests = await dbQuery
+    .include('route', (r) => r.include('originStation').include('destinationStation'))
+    .orderBy([(tr) => tr.createdAt.asc(), (tr) => tr.id.asc()])
+    .all();
+
+  const originFilter = query.origin?.toLowerCase();
+  const destinationFilter = query.destination?.toLowerCase();
+  const grouped = new Map<string, PassengerDemandSummaryItem>();
+
+  for (const req of requests) {
+    const route = req.route;
+    const originStation = route?.originStation;
+    const destinationStation = route?.destinationStation;
+    if (!route || !route.isActive || !originStation || !destinationStation) continue;
+
+    if (originFilter) {
+      const ok =
+        originStation.city.toLowerCase().includes(originFilter) ||
+        originStation.name.toLowerCase().includes(originFilter);
+      if (!ok) continue;
+    }
+
+    if (destinationFilter) {
+      const ok =
+        destinationStation.city.toLowerCase().includes(destinationFilter) ||
+        destinationStation.name.toLowerCase().includes(destinationFilter);
+      if (!ok) continue;
+    }
+
+    const dateEat = getEthiopianDate(req.requestedDate);
+    const timeWindow = getEthiopianWindowSlot(req.requestedDate);
+    if (query.timeWindow && timeWindow.key !== query.timeWindow) continue;
+
+    const key = `${route.id}:${dateEat}:${timeWindow.key}`;
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.requestCount += 1;
+      existing.totalSeatsRequested += req.seatsRequested;
+    } else {
+      grouped.set(key, {
+        routeId: route.id,
+        origin: originStation.city,
+        destination: destinationStation.city,
+        originStation: {
+          id: originStation.id,
+          name: originStation.name,
+          city: originStation.city,
+        },
+        destinationStation: {
+          id: destinationStation.id,
+          name: destinationStation.name,
+          city: destinationStation.city,
+        },
+        fareEtb: decimalToNumber(route.officialFare),
+        dateEat,
+        timeWindow,
+        requestCount: 1,
+        totalSeatsRequested: req.seatsRequested,
+      });
+    }
+  }
+
+  return [...grouped.values()].sort((a, b) => {
+    const dateCmp = a.dateEat.localeCompare(b.dateEat);
+    if (dateCmp !== 0) return dateCmp;
+    const winCmp = a.timeWindow.key.localeCompare(b.timeWindow.key);
+    if (winCmp !== 0) return winCmp;
+    return b.totalSeatsRequested - a.totalSeatsRequested;
+  });
 }
