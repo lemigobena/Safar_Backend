@@ -100,9 +100,24 @@ export const createTripRequestSchema = z
   })
   .strict();
 
+export const passengerDemandQuerySchema = z
+  .object({
+    routeId: z.string().uuid('routeId must be a valid UUID').optional(),
+    date: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be formatted as YYYY-MM-DD')
+      .optional(),
+    timeWindow: tripTimeWindowSchema.optional(),
+    origin: z.string().trim().min(1).max(120).optional(),
+    destination: z.string().trim().min(1).max(120).optional(),
+  })
+  .strict();
+
 export type RegisterPassengerInput = z.infer<typeof registerPassengerSchema>;
 export type PassengerTripsQuery = z.infer<typeof passengerTripsQuerySchema>;
 export type UpdatePassengerProfileInput = z.infer<typeof updatePassengerProfileSchema>;
 export type PassengerTicketsQuery = z.infer<typeof passengerTicketsQuerySchema>;
 export type VerifyTicketQrInput = z.infer<typeof verifyTicketQrSchema>;
 export type CreateTripRequestInput = z.infer<typeof createTripRequestSchema>;
+export type PassengerDemandQuery = z.infer<typeof passengerDemandQuerySchema>;
