@@ -880,6 +880,22 @@ describe('API-160 Integration Tests', () => {
     assert.ok(foundMine);
     assert.equal(foundMine.timeWindow?.key, '08-10');
 
+    const demandRes = await api(
+      `/api/passengers/demand?date=${tomorrowDate}&timeWindow=08-10`,
+    );
+    assert.equal(demandRes.status, 200);
+    const demandBucket = demandRes.body.data.find(
+      (d: any) =>
+        d.routeId === createdIds.routeId &&
+        d.dateEat === tomorrowDate &&
+        d.timeWindow?.key === '08-10',
+    );
+    assert.ok(demandBucket, 'Expected aggregated demand bucket for tomorrow 08-10');
+    assert.ok(demandBucket.totalSeatsRequested >= 2);
+    assert.ok(demandBucket.requestCount >= 1);
+    assert.equal('passengerId' in demandBucket, false);
+    assert.equal('phone' in demandBucket, false);
+
     const refundsB = await api('/api/payments/refunds', {
       token: createdIds.passengerBToken,
     });
