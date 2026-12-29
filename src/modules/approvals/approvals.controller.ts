@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
-import { sendSuccess } from '../../utils/response.js';
+import { Errors, sendSuccess } from '../../utils/response.js';
+import { notifyFifoDemandForApprovedTrip } from '../notifications/demandNotifications.service.js';
 import type {
   CorrectFlagInput,
   CreateApprovalInput,
@@ -21,6 +22,18 @@ export function createApprovalHandler(req: Request, res: Response): void {
 export function getApprovalHandler(req: Request, res: Response): void {
   const approval = getApprovalByTripId(String(req.params['tripId'] ?? ''));
   sendSuccess(res, approval);
+}
+
+export async function notifyDemandHandler(req: Request, res: Response): Promise<void> {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const tripId = String(req.params['tripId'] ?? '');
+  const result = await notifyFifoDemandForApprovedTrip(tripId, {
+    id: req.user.id,
+    role: req.user.role,
+  });
+  sendSuccess(res, result, 200);
 }
 
 export function listFlaggedHandler(req: Request, res: Response): void {

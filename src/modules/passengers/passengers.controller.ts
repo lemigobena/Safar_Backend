@@ -10,6 +10,9 @@ import type {
   VerifyTicketQrInput,
 } from './passengers.schema.js';
 import {
+  listPassengerDemandNotifications,
+} from '../notifications/demandNotifications.service.js';
+import {
   createPassengerTripRequest,
   getPassengerProfile,
   getPassengerTickets,
@@ -91,5 +94,13 @@ export const listTripRequestsHandler: RequestHandler = async (req, res) => {
 export const listDemandHandler: RequestHandler = async (req, res) => {
   const query = (req.validated?.query ?? req.query) as PassengerDemandQuery;
   const items = await listPassengerDemandSummary(query);
+  sendSuccess(res, items, 200);
+};
+
+export const listNotificationsHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const items = await listPassengerDemandNotifications(req.user.id);
   sendSuccess(res, items, 200);
 };

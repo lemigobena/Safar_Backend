@@ -7,6 +7,7 @@ import {
   getProfileHandler,
   getTicketsHandler,
   listDemandHandler,
+  listNotificationsHandler,
   listRoutesHandler,
   listTripRequestsHandler,
   registerHandler,
@@ -43,6 +44,12 @@ router.get(
   authenticate,
   requireRoles('PASSENGER'),
   listTripRequestsHandler,
+);
+router.get(
+  '/notifications',
+  authenticate,
+  requireRoles('PASSENGER'),
+  listNotificationsHandler,
 );
 
 router.get('/profile', authenticate, requireRoles('PASSENGER'), getProfileHandler);
