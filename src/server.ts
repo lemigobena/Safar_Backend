@@ -2,6 +2,7 @@ import { app } from './app.js';
 import { db } from './config/db.js';
 import { env } from './config/env.js';
 import { startSeatLockJob, stopSeatLockJob } from './jobs/seatLock.job.js';
+import { closeLiveConnections } from './realtime/liveEvents.js';
 
 startSeatLockJob();
 
@@ -20,6 +21,7 @@ async function shutdown(signal: string): Promise<void> {
     }
     process.exit(0);
   });
+  closeLiveConnections();
 }
 
 process.on('SIGINT', () => {

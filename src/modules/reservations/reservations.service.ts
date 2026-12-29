@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
+import { publishTripChanged } from '../../realtime/liveEvents.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
 import type { DbTx } from '../audit/audit.service.js';
@@ -254,7 +255,7 @@ export async function holdSeatForPassenger(
   input: HoldReservationInput,
   passengerId: string,
 ) {
-  return db.transaction(async (tx) =>
+  const held = await db.transaction(async (tx) =>
     holdSeatCore(tx, {
       tripId: input.tripId,
       seatNo: input.seatNo,
@@ -263,6 +264,8 @@ export async function holdSeatForPassenger(
       actor: { id: passengerId, role: 'PASSENGER' },
     }),
   );
+  publishTripChanged(input.tripId);
+  return held;
 }
 
 export async function releaseReservationForPassenger(
@@ -271,7 +274,7 @@ export async function releaseReservationForPassenger(
 ) {
   const now = new Date();
 
-  return db.transaction(async (tx) => {
+  const released = await db.transaction(async (tx) => {
     const query = input.reservationId
       ? tx.orm.public.Reservation.where({ id: input.reservationId })
       : tx.orm.public.Reservation.where({ bookingCode: input.bookingCode! });
@@ -382,4 +385,6 @@ export async function releaseReservationForPassenger(
       },
     };
   });
+  publishTripChanged(released.reservation.tripId);
+  return released;
 }

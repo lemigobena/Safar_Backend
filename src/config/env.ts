@@ -47,6 +47,7 @@ const envSchema = z.object({
   LOGIN_RATE_LIMIT_PER_IP: z.coerce.number().int().positive().default(100),
   TRIP_AVERAGE_SPEED_KMH: z.coerce.number().positive().default(50),
   TRIP_DEFAULT_DURATION_MINUTES: z.coerce.number().int().positive().default(240),
+  DRIVER_TAX_PERCENT: z.coerce.number().min(0).max(100).default(15),
 });
 
 const parsed = envSchema.safeParse(process.env);

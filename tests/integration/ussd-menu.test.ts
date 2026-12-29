@@ -289,6 +289,12 @@ async function createRoute(
     updatedAt: new Date(),
   });
   ids.routeIds.push(route.id);
+  // Drivers made before the first route are registered on it.
+  if (ids.driverIds.length > 0) {
+    await db.orm.public.Driver.where((d) => d.id.in(ids.driverIds))
+      .where((d) => d.assignedRouteId.isNull())
+      .updateAll({ assignedRouteId: route.id });
+  }
   return route;
 }
 
@@ -318,6 +324,7 @@ async function createDriverAndVehicle(
     licenseNo: `LIC-${tag}`,
     licenseExpiry: opts?.licenseExpiry ?? defaultFuture,
     registeredByOperatorId: operatorId,
+    assignedRouteId: ids.routeIds[0] ?? null,
     updatedAt: now,
   });
   ids.driverIds.push(driver.id);
@@ -608,235 +615,59 @@ describe('Dependable USSD menu integration', () => {
     await db.close();
   });
 
-  it('orders option 2 routes identically regardless of creation order (origin, destination, id)', async () => {
+  it('lists only the registered route and its way back, in the same order for any creation order', async () => {
     const envCtx = await createBaseHierarchy(ids);
     const { driver } = await createDriverAndVehicle(ids, envCtx.operator.id, envCtx.pinHash);
     const tag = envCtx.tag;
-
     const cityA = await createStation(ids, envCtx.region.id, `Alpha-${tag}`, '1');
-    const cityB = await createStation(ids, envCtx.region.id, `Beta-${tag}`, '2');
     const cityM = await createStation(ids, envCtx.region.id, `Mid-${tag}`, '3');
-    // A second station in the same city gives two routes with equal names.
-    const cityM2 = await createStation(ids, envCtx.region.id, `Mid-${tag}`, '5');
     const cityZ = await createStation(ids, envCtx.region.id, `Zeta-${tag}`, '4');
+    const expected = [`Mid-${tag} -> Zeta-${tag}`, `Zeta-${tag} -> Mid-${tag}`];
 
-    // Create in scrambled / reverse order, including two routes sharing origin & destination city
-    const rZB = await createRoute(ids, cityZ.id, cityB.id, '400.00');
-    const rAZ = await createRoute(ids, cityA.id, cityZ.id, '350.00');
-    const rAM1 = await createRoute(ids, cityA.id, cityM.id, '210.00');
-    const rAM2 = await createRoute(ids, cityA.id, cityM2.id, '220.00');
+    const zetaMid = await createRoute(ids, cityZ.id, cityM.id, '350.00');
+    const midZeta = await createRoute(ids, cityM.id, cityZ.id, '350.00');
+    await createRoute(ids, cityA.id, cityM.id, '210.00');
+    await createRoute(ids, cityA.id, cityZ.id, '400.00');
 
-    const [firstAm, secondAm] = [rAM1, rAM2].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    assert.ok(firstAm && secondAm);
-
-    const pages1 = await readAllMenuPages(baseUrl, ussdHeaders, driver.phone, '2');
-    const labels1 = pages1.flatMap((p) => p.entries).map((e) => e.label);
-
-    const idxAM1 = labels1.findIndex(
-      (l) => l.includes(`Alpha-${tag} -> Mid-${tag}`) && l.includes(`${Number(firstAm.officialFare)} ETB`),
-    );
-    const idxAM2 = labels1.findIndex(
-      (l) => l.includes(`Alpha-${tag} -> Mid-${tag}`) && l.includes(`${Number(secondAm.officialFare)} ETB`),
-    );
-    const idxAZ = labels1.findIndex((l) => l.includes(`Alpha-${tag} -> Zeta-${tag}`));
-    const idxZB = labels1.findIndex((l) => l.includes(`Zeta-${tag} -> Beta-${tag}`));
-
-    assert.ok(idxAM1 !== -1 && idxAM2 !== -1 && idxAZ !== -1 && idxZB !== -1);
-    assert.ok(idxAM1 < idxAM2, 'Same origin & dest routes must sort by id');
-    assert.ok(idxAM2 < idxAZ, 'Same origin routes must sort by destination');
-    assert.ok(idxAZ < idxZB, 'Routes must sort by origin first');
-
-    // Recreate routes in forward order and verify the relative order is unchanged
-    await db.orm.public.Route.where((r) => r.id.in([rZB.id, rAZ.id, rAM1.id, rAM2.id])).deleteAll();
-    ids.routeIds = ids.routeIds.filter((id) => ![rZB.id, rAZ.id, rAM1.id, rAM2.id].includes(id));
-
-    const fAM1 = await createRoute(ids, cityA.id, cityM.id, '210.00');
-    const fAM2 = await createRoute(ids, cityA.id, cityM2.id, '220.00');
-    const fAZ = await createRoute(ids, cityA.id, cityZ.id, '350.00');
-    const fZB = await createRoute(ids, cityZ.id, cityB.id, '400.00');
-
-    const [sortedF1, sortedF2] = [fAM1, fAM2].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    assert.ok(sortedF1 && sortedF2);
-
-    const pages2 = await readAllMenuPages(baseUrl, ussdHeaders, driver.phone, '2');
-    const labels2 = pages2.flatMap((p) => p.entries).map((e) => e.label);
-
-    const jAM1 = labels2.findIndex(
-      (l) => l.includes(`Alpha-${tag} -> Mid-${tag}`) && l.includes(`${Number(sortedF1.officialFare)} ETB`),
-    );
-    const jAM2 = labels2.findIndex(
-      (l) => l.includes(`Alpha-${tag} -> Mid-${tag}`) && l.includes(`${Number(sortedF2.officialFare)} ETB`),
-    );
-    const jAZ = labels2.findIndex((l) => l.includes(`Alpha-${tag} -> Zeta-${tag}`));
-    const jZB = labels2.findIndex((l) => l.includes(`Zeta-${tag} -> Beta-${tag}`));
-
-    assert.ok(jAM1 !== -1 && jAM2 !== -1 && jAZ !== -1 && jZB !== -1);
-    assert.ok(jAM1 < jAM2 && jAM2 < jAZ && jAZ < jZB);
-    assert.ok(fAZ.id && fZB.id);
+    for (const registered of [zetaMid, midZeta]) {
+      await db.orm.public.Driver.where({ id: driver.id }).update({
+        assignedRouteId: registered.id,
+      });
+      const pages = await readAllMenuPages(baseUrl, ussdHeaders, driver.phone, '2');
+      const labels = pages.flatMap((p) => p.entries).map((e) => e.label);
+      assert.equal(labels.length, 2);
+      expected.forEach((label, i) => assert.ok(labels[i]?.includes(label), labels[i]));
+    }
   });
 
-  it('pages 12 routes over 3 pages, selects entries 7 and 12, and rejects out-of-page, trailing 0, and malformed choices', async () => {
+  it('announces the way back from the route list and rejects wrong or malformed choices', async () => {
     const envCtx = await createBaseHierarchy(ids);
     const { driver: d1 } = await createDriverAndVehicle(ids, envCtx.operator.id, envCtx.pinHash);
     const { driver: d2 } = await createDriverAndVehicle(ids, envCtx.operator.id, envCtx.pinHash);
+    const origin = await createStation(ids, envCtx.region.id, `Adama-${envCtx.tag}`, '1');
+    const dest = await createStation(ids, envCtx.region.id, `Jimma-${envCtx.tag}`, '2');
+    await createRoute(ids, origin.id, dest.id);
+    await createRoute(ids, dest.id, origin.id);
 
-    const cities = [
-      'Adama',
-      'ArbaMinch',
-      'Assosa',
-      'Axum',
-      'BahirDar',
-      'Bishoftu',
-      'DebreBirhan',
-      'Dessie',
-      'DireDawa',
-      'Gondar',
-      'Harar',
-      'Hawassa',
-      'Jimma',
-    ];
-    const stations: Array<Awaited<ReturnType<typeof createStation>>> = [];
-    for (let i = 0; i < cities.length; i += 1) {
-      stations.push(
-        await createStation(ids, envCtx.region.id, `${cities[i]}-${envCtx.tag}`, String(i)),
-      );
-    }
-
-    for (let i = 0; i < 12; i += 1) {
-      const origin = stations[i];
-      const dest = stations[i + 1];
-      assert.ok(origin && dest);
-      await createRoute(ids, origin.id, dest.id, `${200 + i * 10}.00`);
-    }
-
-    // Page 1 (entries 1..5 + 99. More)
-    const p1 = await postUssd(baseUrl, ussdHeaders, {
-      sessionId: `pg1-${uid()}`,
+    const back = await postUssd(baseUrl, ussdHeaders, {
+      sessionId: `back-${uid()}`,
       phoneNumber: d1.phone,
-      text: '2',
+      text: '2*2*2*0800*1*1',
     });
-    assert.equal(p1.status, 200);
-    assert.equal(p1.body.data.type, 'CON');
-    const parsedP1 = parseMenuPage(p1.body.data.response);
-    assert.equal(parsedP1.entries.length, 5);
-    assert.deepEqual(
-      parsedP1.entries.map((e) => e.number),
-      [1, 2, 3, 4, 5],
+    assert.equal(back.body.data.type, 'END');
+    assert.ok(back.body.data.response.includes('Trip announced'));
+    assert.ok(
+      back.body.data.response.includes(`Jimma-${envCtx.tag} -> Adama-${envCtx.tag}`),
     );
-    assert.equal(parsedP1.hasMore, true);
-    assert.ok(p1.body.data.response.includes('\n99. More\n0. Back'));
 
-    // Page 2 (entries 6..10 + 99. More)
-    const p2 = await postUssd(baseUrl, ussdHeaders, {
-      sessionId: `pg2-${uid()}`,
-      phoneNumber: d1.phone,
-      text: '2*99',
-    });
-    assert.equal(p2.status, 200);
-    assert.equal(p2.body.data.type, 'CON');
-    const parsedP2 = parseMenuPage(p2.body.data.response);
-    assert.equal(parsedP2.entries.length, 5);
-    assert.deepEqual(
-      parsedP2.entries.map((e) => e.number),
-      [6, 7, 8, 9, 10],
-    );
-    assert.equal(parsedP2.hasMore, true);
-
-    // Choose entry 7 from page 2 (2*99*7*2*0800*1)
-    const entry7 = parsedP2.entries.find((e) => e.number === 7);
-    assert.ok(entry7);
-    const ann7 = await postUssd(baseUrl, ussdHeaders, {
-      sessionId: `ann7-${uid()}`,
-      phoneNumber: d1.phone,
-      text: '2*99*7*2*0800*1',
-    });
-    assert.equal(ann7.status, 200);
-    assert.equal(ann7.body.data.type, 'END');
-    assert.ok(ann7.body.data.response.includes('Trip announced'));
-    const entry7RouteLabel = entry7.label.split(' (')[0] ?? '';
-    assert.ok(ann7.body.data.response.includes(entry7RouteLabel));
-
-    // Page 3 (entries 11..12+)
-    const p3 = await postUssd(baseUrl, ussdHeaders, {
-      sessionId: `pg3-${uid()}`,
-      phoneNumber: d2.phone,
-      text: '2*99*99',
-    });
-    assert.equal(p3.status, 200);
-    assert.equal(p3.body.data.type, 'CON');
-    const parsedP3 = parseMenuPage(p3.body.data.response);
-    assert.ok(parsedP3.entries.length >= 2);
-    const entry12 = parsedP3.entries.find((e) => e.number === 12);
-    assert.ok(entry12);
-
-    // Choose entry 12 from page 3 (2*99*99*12*2*0800*1)
-    const ann12 = await postUssd(baseUrl, ussdHeaders, {
-      sessionId: `ann12-${uid()}`,
-      phoneNumber: d2.phone,
-      text: '2*99*99*12*2*0800*1',
-    });
-    assert.equal(ann12.status, 200);
-    assert.equal(ann12.body.data.type, 'END');
-    assert.ok(ann12.body.data.response.includes('Trip announced'));
-    const entry12RouteLabel = entry12.label.split(' (')[0] ?? '';
-    assert.ok(ann12.body.data.response.includes(entry12RouteLabel));
-
-    // Verify 0 on the last page is a wrong choice (repeats once, ends on 3rd)
-    const allPages = await readAllMenuPages(baseUrl, ussdHeaders, d2.phone, '2');
-    const lastPage = allPages[allPages.length - 1];
-    assert.ok(lastPage);
-    assert.equal(lastPage.hasMore, false);
-    const zeroOnLastRes = await postUssd(baseUrl, ussdHeaders, {
-      sessionId: `last0-${uid()}`,
-      phoneNumber: d2.phone,
-      text: ['2', ...lastPage.pageTokens, '99'].join('*'),
-    });
-    assert.equal(zeroOnLastRes.status, 200);
-    assert.equal(zeroOnLastRes.body.data.type, 'CON');
-    assert.ok(zeroOnLastRes.body.data.response.includes('Wrong choice. Try again.'));
-
-    const zeroOnLast3Res = await postUssd(baseUrl, ussdHeaders, {
-      sessionId: `last0x3-${uid()}`,
-      phoneNumber: d2.phone,
-      text: ['2', ...lastPage.pageTokens, '99', '99', '99'].join('*'),
-    });
-    assert.equal(zeroOnLast3Res.status, 200);
-    assert.equal(zeroOnLast3Res.body.data.type, 'END');
-    assert.ok(zeroOnLast3Res.body.data.response.includes('Invalid menu selection'));
-
-    // Entries not on the currently shown page are rejected (retry once, end on 3rd wrong)
-    for (const [badOnce, badThree] of [
-      ['2*7', '2*7*7*7'],
-      ['2*99*2', '2*99*2*2*2'],
-      ['2*99*99*7', '2*99*99*7*7*7'],
-      ['2*99*99*999', '2*99*99*999*999*999'],
-    ] as const) {
-      const res1 = await postUssd(baseUrl, ussdHeaders, {
-        sessionId: `offpage1-${uid()}`,
-        phoneNumber: d2.phone,
-        text: badOnce,
-      });
-      assert.equal(res1.status, 200);
-      assert.equal(res1.body.data.type, 'CON');
-      assert.ok(res1.body.data.response.includes('Wrong choice. Try again.'));
-
-      const res3 = await postUssd(baseUrl, ussdHeaders, {
-        sessionId: `offpage3-${uid()}`,
-        phoneNumber: d2.phone,
-        text: badThree,
-      });
-      assert.equal(res3.status, 200);
-      assert.equal(res3.body.data.type, 'END');
-      assert.ok(res3.body.data.response.includes('Invalid menu selection'));
-    }
-
-    // Odd numbers / malformed inputs are refused (retry once, end on 3rd wrong)
+    // Refused inputs repeat the question once and end the session on the 3rd wrong one
     for (const [oddOnce, oddThree] of [
+      ['2*3', '2*3*3*3'],
+      ['2*99', '2*99*99*99'],
       ['2*1.5', '2*1.5*1.5*1.5'],
       ['2*1e0', '2*1e0*1e0*1e0'],
       ['2* 1', '2* 1* 1* 1'],
       ['2*', '2***'],
-      ['2*99*', '2*99***'],
       ['2*01', '2*01*01*01'],
       ['2*+1', '2*+1*+1*+1'],
       ['2*-1', '2*-1*-1*-1'],
@@ -867,9 +698,8 @@ describe('Dependable USSD menu integration', () => {
       );
     }
 
-    // Ensure no extra trips were created beyond the 2 valid announcements
     assert.equal((await db.orm.public.Trip.where({ driverId: d1.id }).all()).length, 1);
-    assert.equal((await db.orm.public.Trip.where({ driverId: d2.id }).all()).length, 1);
+    assert.equal((await db.orm.public.Trip.where({ driverId: d2.id }).all()).length, 0);
   });
 
   it('sorts and pages option 4 trips by soonest planned departure then id', async () => {

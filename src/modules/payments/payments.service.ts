@@ -10,6 +10,7 @@ import { sendTicketReceiptSms } from '../../adapters/ussdSms.adapter.js';
 import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
+import { publishReservationChanged } from '../../realtime/liveEvents.js';
 import { logAudit } from '../audit/audit.service.js';
 import { isReservationLockExpired } from '../reservations/reservations.service.js';
 import type {
@@ -543,6 +544,10 @@ export async function processMobileMoneyWebhook(params: {
       },
     };
   });
+
+  if (!result.idempotent && result.reservationId) {
+    publishReservationChanged({ id: result.reservationId });
+  }
 
   if (
     !result.idempotent &&

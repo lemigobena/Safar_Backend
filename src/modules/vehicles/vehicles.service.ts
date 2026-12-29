@@ -1,5 +1,6 @@
 import { db } from '../../config/db.js';
 import { Errors } from '../../utils/response.js';
+import { type SeatRow, seatRowsOf, type VehicleType } from '../../utils/seatLayout.js';
 
 export interface VehicleApprovalSummary {
   id: string;
@@ -14,7 +15,9 @@ export interface VehicleApprovalSummary {
 export interface DriverVehicleView {
   id: string;
   plateNo: string;
+  vehicleType: VehicleType | null;
   seatCapacity: number;
+  seatRows: SeatRow[] | null;
   permitExpiry: string;
   isPermitValid: boolean;
   complianceStatus: 'VERIFIED' | 'FLAGGED';
@@ -57,7 +60,9 @@ export async function getDriverVehicles(driverId: string): Promise<DriverVehicle
     return {
       id: vehicle.id,
       plateNo: vehicle.plateNo,
+      vehicleType: vehicle.vehicleType,
       seatCapacity: vehicle.seatCapacity,
+      seatRows: seatRowsOf(vehicle),
       permitExpiry: vehicle.permitExpiry.toISOString(),
       isPermitValid,
       complianceStatus: isPermitValid && !aprFailed ? 'VERIFIED' : 'FLAGGED',

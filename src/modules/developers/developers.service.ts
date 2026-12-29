@@ -18,11 +18,12 @@ import { getApiLatencyMetrics, getRecentRequestLogs } from '../../middlewares/me
 import { Errors } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
 import type {
+  ChangeDeveloperPasswordInput,
+  DeleteDeveloperAccountInput,
   ProvisionAccountInput,
   SimulateUssdInput,
   ToggleAccountStatusInput,
   UnlockAccountInput,
-  UpdateDeveloperConfigInput,
   VerifyWebhookInput,
 } from './developers.schema.js';
 
@@ -54,7 +55,7 @@ export interface SystemRuntimeConfig {
   updatedBy: string | null;
 }
 
-export interface ManagedServiceInfo {
+export interface ServiceHealthInfo {
   id:
     | 'backend'
     | 'postgres'
@@ -65,12 +66,16 @@ export interface ManagedServiceInfo {
     | 'federal-manager'
     | 'passenger-mobile'
     | 'driver-mobile';
-  logSourceId: string;
   name: string;
-  kind: 'Backend' | 'Database' | 'Web Portal' | 'Mobile App';
+  kind: 'Backend' | 'Database' | 'Web Frontend' | 'Mobile App';
   port: number | null;
-  status: 'Running' | 'Stopped';
-  updatedAt: string;
+  url: string | null;
+  status: 'Healthy' | 'Down';
+  latencyMs: number | null;
+  httpStatus: number | null;
+  error: string | null;
+  note: string | null;
+  lastCheckedAt: string;
 }
 
 const runtimeConfig: SystemRuntimeConfig = {
@@ -101,51 +106,19 @@ const runtimeConfig: SystemRuntimeConfig = {
   updatedBy: null,
 };
 
-const managedServices: ManagedServiceInfo[] = [
-  { id: 'backend', logSourceId: 'Safar_Backend', name: 'Safar Backend API', kind: 'Backend', port: 3000, status: 'Running', updatedAt: new Date().toISOString() },
-  { id: 'postgres', logSourceId: 'PostgreSQL_18', name: 'PostgreSQL 18 Database', kind: 'Database', port: 5432, status: 'Running', updatedAt: new Date().toISOString() },
-  { id: 'developer-web', logSourceId: 'Safar_Developer_Web', name: 'Developer Console Web', kind: 'Web Portal', port: 5173, status: 'Running', updatedAt: new Date().toISOString() },
-  { id: 'station-operator', logSourceId: 'Safar_StationOperator_Web', name: 'Station Operator Web', kind: 'Web Portal', port: 5174, status: 'Running', updatedAt: new Date().toISOString() },
-  { id: 'station-manager', logSourceId: 'Safar_StationManager_Web', name: 'Station Manager Web', kind: 'Web Portal', port: 5175, status: 'Running', updatedAt: new Date().toISOString() },
-  { id: 'regional-manager', logSourceId: 'Safar_RegionalManager_Web', name: 'Regional Manager Web', kind: 'Web Portal', port: 5176, status: 'Running', updatedAt: new Date().toISOString() },
-  { id: 'federal-manager', logSourceId: 'Safar_FederalManager_Web', name: 'Federal Manager Web', kind: 'Web Portal', port: 5177, status: 'Running', updatedAt: new Date().toISOString() },
-  { id: 'passenger-mobile', logSourceId: 'Safar_Passenger_Mobile', name: 'Passenger Mobile App', kind: 'Mobile App', port: null, status: 'Running', updatedAt: new Date().toISOString() },
-  { id: 'driver-mobile', logSourceId: 'Safar_Driver_Mobile', name: 'Driver Mobile App', kind: 'Mobile App', port: null, status: 'Running', updatedAt: new Date().toISOString() },
-];
-
 let hydratedFromDb = false;
 
 async function ensureHydratedFromDb(): Promise<void> {
   if (hydratedFromDb) return;
   try {
-    const [latestCfgLogs, svcLogs] = await Promise.all([
-      db.orm.public.AuditLog.where({ entityType: 'SystemConfig' })
-        .orderBy((a) => a.createdAt.desc())
-        .limit(1)
-        .all(),
-      db.orm.public.AuditLog.where({ entityType: 'Service' })
-        .orderBy((a) => a.createdAt.desc())
-        .limit(50)
-        .all(),
-    ]);
+    const latestCfgLogs = await db.orm.public.AuditLog.where({ entityType: 'SystemConfig' })
+      .orderBy((a) => a.createdAt.desc())
+      .limit(1)
+      .all();
 
     const latestCfg = latestCfgLogs[0]?.newValue as Partial<SystemRuntimeConfig> | null | undefined;
     if (latestCfg && typeof latestCfg === 'object') {
       Object.assign(runtimeConfig, latestCfg);
-    }
-
-    const seenServices = new Set<string>();
-    for (const log of svcLogs) {
-      if (seenServices.has(log.entityId)) continue;
-      seenServices.add(log.entityId);
-      const svc = managedServices.find((s) => s.id === log.entityId);
-      if (!svc) continue;
-      if (log.action === 'DEVELOPER_SERVICE_STOPPED') {
-        svc.status = 'Stopped';
-      } else if (log.action === 'DEVELOPER_SERVICE_STARTED') {
-        svc.status = 'Running';
-      }
-      svc.updatedAt = log.createdAt instanceof Date ? log.createdAt.toISOString() : String(log.createdAt);
     }
     hydratedFromDb = true;
   } catch {
@@ -162,110 +135,180 @@ export function getSystemConfig(): SystemRuntimeConfig {
   return { ...runtimeConfig };
 }
 
-export async function listManagedServices(): Promise<ManagedServiceInfo[]> {
-  await ensureHydratedFromDb();
-  return managedServices.map((s) => ({ ...s }));
-}
+async function probeHttpEndpoint(
+  port: number,
+  path = '/',
+  timeoutMs = 450,
+): Promise<{
+  healthy: boolean;
+  latencyMs: number | null;
+  httpStatus: number | null;
+  error: string | null;
+  url: string;
+}> {
+  const candidates = [`http://127.0.0.1:${port}${path}`, `http://localhost:${port}${path}`];
+  let lastError = 'Unreachable';
 
-export async function stopManagedService(
-  serviceId: ManagedServiceInfo['id'],
-  developerId: string,
-): Promise<ManagedServiceInfo> {
-  await ensureHydratedFromDb();
-  const target = managedServices.find((s) => s.id === serviceId);
-  if (!target) {
-    throw Errors.notFound(`Unknown service '${serviceId}'`);
+  for (const url of candidates) {
+    const started = Date.now();
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const latencyMs = Math.max(1, Date.now() - started);
+      if (response.status < 500) {
+        return {
+          healthy: true,
+          latencyMs,
+          httpStatus: response.status,
+          error: null,
+          url,
+        };
+      }
+      lastError = `HTTP ${response.status}`;
+      return {
+        healthy: false,
+        latencyMs,
+        httpStatus: response.status,
+        error: lastError,
+        url,
+      };
+    } catch (err) {
+      if (err instanceof Error && err.name === 'TimeoutError') {
+        lastError = `Timeout after ${timeoutMs}ms`;
+      } else {
+        lastError = 'Connection refused';
+      }
+    }
   }
-  const previousStatus = target.status;
-  target.status = 'Stopped';
-  target.updatedAt = new Date().toISOString();
 
-  await logAudit({
-    entityType: 'Service',
-    entityId: target.id,
-    action: 'DEVELOPER_SERVICE_STOPPED',
-    oldValue: { status: previousStatus },
-    newValue: { status: 'Stopped', name: target.name, port: target.port },
-    actorId: developerId,
-    actorRole: 'DEVELOPER',
-    channel: 'Web',
-  });
-
-  return { ...target };
+  return {
+    healthy: false,
+    latencyMs: null,
+    httpStatus: null,
+    error: lastError,
+    url: `http://localhost:${port}${path}`,
+  };
 }
 
-export async function startManagedService(
-  serviceId: ManagedServiceInfo['id'],
-  developerId: string,
-): Promise<ManagedServiceInfo> {
-  await ensureHydratedFromDb();
-  const target = managedServices.find((s) => s.id === serviceId);
-  if (!target) {
-    throw Errors.notFound(`Unknown service '${serviceId}'`);
+export async function listServiceHealthStatuses(): Promise<{
+  services: ServiceHealthInfo[];
+  summary: { total: number; healthy: number; down: number };
+  checkedAt: string;
+}> {
+  const checkedAt = new Date().toISOString();
+
+  const dbStart = Date.now();
+  let dbHealthy = true;
+  let dbError: string | null = null;
+  try {
+    await db.orm.public.Region.first();
+  } catch (err) {
+    dbHealthy = false;
+    dbError = err instanceof Error ? err.message : 'Database connection failed';
   }
-  const previousStatus = target.status;
-  target.status = 'Running';
-  target.updatedAt = new Date().toISOString();
+  const dbLatencyMs = Math.max(1, Date.now() - dbStart);
 
-  await logAudit({
-    entityType: 'Service',
-    entityId: target.id,
-    action: 'DEVELOPER_SERVICE_STARTED',
-    oldValue: { status: previousStatus },
-    newValue: { status: 'Running', name: target.name, port: target.port },
-    actorId: developerId,
-    actorRole: 'DEVELOPER',
-    channel: 'Web',
-  });
+  const webTargets: Array<{
+    id: ServiceHealthInfo['id'];
+    name: string;
+    port: number;
+  }> = [
+    { id: 'developer-web', name: 'System Admin Web', port: 5173 },
+    { id: 'station-operator', name: 'Station Operator Web', port: 5174 },
+    { id: 'station-manager', name: 'Station Manager Web', port: 5175 },
+    { id: 'regional-manager', name: 'Regional Manager Web', port: 5176 },
+    { id: 'federal-manager', name: 'Federal Manager Web', port: 5177 },
+  ];
 
-  return { ...target };
-}
+  const webResults = await Promise.all(
+    webTargets.map(async (target): Promise<ServiceHealthInfo> => {
+      const probe = await probeHttpEndpoint(target.port, '/');
+      return {
+        id: target.id,
+        name: target.name,
+        kind: 'Web Frontend',
+        port: target.port,
+        url: probe.url,
+        status: probe.healthy ? 'Healthy' : 'Down',
+        latencyMs: probe.latencyMs,
+        httpStatus: probe.httpStatus,
+        error: probe.healthy ? null : probe.error,
+        note: null,
+        lastCheckedAt: checkedAt,
+      };
+    }),
+  );
 
-export async function updateSystemConfig(
-  input: UpdateDeveloperConfigInput,
-  developerId: string,
-): Promise<SystemRuntimeConfig> {
-  await ensureHydratedFromDb();
-  const previous = { ...runtimeConfig };
+  const services: ServiceHealthInfo[] = [
+    {
+      id: 'backend',
+      name: 'Safar Backend API',
+      kind: 'Backend',
+      port: env.PORT,
+      url: `http://localhost:${env.PORT}/health`,
+      status: 'Healthy',
+      latencyMs: 1,
+      httpStatus: 200,
+      error: null,
+      note: 'Serving live API requests',
+      lastCheckedAt: checkedAt,
+    },
+    {
+      id: 'postgres',
+      name: 'PostgreSQL 18 Database',
+      kind: 'Database',
+      port: 5432,
+      url: null,
+      status: dbHealthy ? 'Healthy' : 'Down',
+      latencyMs: dbHealthy ? dbLatencyMs : null,
+      httpStatus: null,
+      error: dbError,
+      note: dbHealthy ? 'Primary database reachable' : 'Database query failed',
+      lastCheckedAt: checkedAt,
+    },
+    ...webResults,
+    {
+      id: 'passenger-mobile',
+      name: 'Passenger Mobile App (API Link)',
+      kind: 'Mobile App',
+      port: null,
+      url: `http://localhost:${env.PORT}/api/passengers`,
+      status: dbHealthy ? 'Healthy' : 'Down',
+      latencyMs: dbHealthy ? dbLatencyMs : null,
+      httpStatus: null,
+      error: dbHealthy ? null : 'Dependent database is down',
+      note: 'Mobile client backed by Safar Backend API',
+      lastCheckedAt: checkedAt,
+    },
+    {
+      id: 'driver-mobile',
+      name: 'Driver Mobile App (API Link)',
+      kind: 'Mobile App',
+      port: null,
+      url: `http://localhost:${env.PORT}/api/drivers`,
+      status: dbHealthy ? 'Healthy' : 'Down',
+      latencyMs: dbHealthy ? dbLatencyMs : null,
+      httpStatus: null,
+      error: dbHealthy ? null : 'Dependent database is down',
+      note: 'Mobile client backed by Safar Backend API',
+      lastCheckedAt: checkedAt,
+    },
+  ];
 
-  if (input.seatLockTtlMinutes !== undefined) runtimeConfig.seatLockTtlMinutes = input.seatLockTtlMinutes;
-  if (input.seatLockSweepIntervalSeconds !== undefined) runtimeConfig.seatLockSweepIntervalSeconds = input.seatLockSweepIntervalSeconds;
-  if (input.authMaxFailedAttempts !== undefined) runtimeConfig.authMaxFailedAttempts = input.authMaxFailedAttempts;
-  if (input.authLockoutMinutes !== undefined) runtimeConfig.authLockoutMinutes = input.authLockoutMinutes;
-  if (input.maintenanceMode !== undefined) runtimeConfig.maintenanceMode = input.maintenanceMode;
-  if (input.ussdShortcode !== undefined) runtimeConfig.ussdShortcode = input.ussdShortcode;
-  if (input.maxHoldsPerPassenger !== undefined) runtimeConfig.maxHoldsPerPassenger = input.maxHoldsPerPassenger;
-  if (input.webhookGraceSeconds !== undefined) runtimeConfig.webhookGraceSeconds = input.webhookGraceSeconds;
-  if (input.jwtAccessTtlMinutes !== undefined) runtimeConfig.jwtAccessTtlMinutes = input.jwtAccessTtlMinutes;
-  if (input.apiRateLimitPerMin !== undefined) runtimeConfig.apiRateLimitPerMin = input.apiRateLimitPerMin;
-  if (input.authRateLimitPer15m !== undefined) runtimeConfig.authRateLimitPer15m = input.authRateLimitPer15m;
-  if (input.corsOrigins !== undefined) runtimeConfig.corsOrigins = input.corsOrigins;
-  if (input.defaultLanguage !== undefined) runtimeConfig.defaultLanguage = input.defaultLanguage;
-  if (input.gatewayMode !== undefined) runtimeConfig.gatewayMode = input.gatewayMode;
-  if (input.smsRetryAttempts !== undefined) runtimeConfig.smsRetryAttempts = input.smsRetryAttempts;
-  if (input.allowWalkInBookings !== undefined) runtimeConfig.allowWalkInBookings = input.allowWalkInBookings;
-  if (input.enforceHmacSignatures !== undefined) runtimeConfig.enforceHmacSignatures = input.enforceHmacSignatures;
-  if (input.verboseRequestLogging !== undefined) runtimeConfig.verboseRequestLogging = input.verboseRequestLogging;
-  if (input.auditRetentionDays !== undefined) runtimeConfig.auditRetentionDays = input.auditRetentionDays;
-  if (input.logRetentionDays !== undefined) runtimeConfig.logRetentionDays = input.logRetentionDays;
-  if (input.metricsIntervalSeconds !== undefined) runtimeConfig.metricsIntervalSeconds = input.metricsIntervalSeconds;
-  if (input.slowQueryThresholdMs !== undefined) runtimeConfig.slowQueryThresholdMs = input.slowQueryThresholdMs;
+  const healthy = services.filter((s) => s.status === 'Healthy').length;
+  const down = services.length - healthy;
 
-  runtimeConfig.updatedAt = new Date().toISOString();
-  runtimeConfig.updatedBy = developerId;
-
-  await logAudit({
-    entityType: 'SystemConfig',
-    entityId: 'safar-runtime-config',
-    action: 'DEVELOPER_CONFIG_UPDATED',
-    oldValue: previous,
-    newValue: { ...runtimeConfig },
-    actorId: developerId,
-    actorRole: 'DEVELOPER',
-    channel: 'Web',
-  });
-
-  return getSystemConfig();
+  return {
+    services,
+    summary: {
+      total: services.length,
+      healthy,
+      down,
+    },
+    checkedAt,
+  };
 }
 
 interface HourBucket {
@@ -319,7 +362,7 @@ function build12HourBuckets(
   };
 }
 
-export async function getGatewayHealthReport(options?: { simulateTimeout?: boolean }) {
+export async function getGatewayHealthReport() {
   const dbStarted = Date.now();
   let dbStatus: 'Healthy' | 'Degraded' = 'Healthy';
   try {
@@ -331,7 +374,7 @@ export async function getGatewayHealthReport(options?: { simulateTimeout?: boole
 
   const [mobileMoney, ussdSms, payments, ussdReservations, ussdRequests, auditLogs] =
     await Promise.all([
-      getMobileMoneyGatewayHealth({ simulateTimeout: options?.simulateTimeout ?? false }),
+      getMobileMoneyGatewayHealth({ simulateTimeout: false }),
       getUssdSmsGatewayHealth(),
       db.orm.public.Payment.all(),
       db.orm.public.Reservation.where({ channel: 'USSD' }).all(),
@@ -493,12 +536,21 @@ export async function getDiagnosticsOverview() {
   };
 }
 
+export type AnyAccountRole =
+  | 'Developer'
+  | 'FederalManager'
+  | 'RegionalManager'
+  | 'StationManager'
+  | 'StationOperator'
+  | 'Driver'
+  | 'Passenger';
+
 export interface ManagedAccountView {
   id: string;
   name: string;
   email: string;
   phone: string;
-  role: 'FederalManager' | 'RegionalManager';
+  role: AnyAccountRole;
   scope: string;
   regionId: string | null;
   isActive: boolean;
@@ -506,21 +558,77 @@ export interface ManagedAccountView {
   lockedUntil: string | null;
   preferredLang: 'EN' | 'AM' | 'AO';
   createdAt: string;
+  canManage: boolean;
+  isPrimaryAdmin?: boolean;
 }
 
-export async function listTopTierAccounts(): Promise<{
+async function getPrimarySystemAdminId(): Promise<string | null> {
+  const devs = await db.orm.public.Developer.orderBy((d) => d.createdAt.asc()).all();
+  if (devs.length === 0) return null;
+  // Deterministic tie-breaker if two records share the exact same createdAt timestamp.
+  devs.sort((a, b) => {
+    const diff = a.createdAt.getTime() - b.createdAt.getTime();
+    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+  });
+  return devs[0]!.id;
+}
+
+export async function listAllAccounts(currentAdminId?: string): Promise<{
   accounts: ManagedAccountView[];
   regions: Array<{ id: string; name: string; code: string }>;
+  primaryAdminId: string | null;
+  isCurrentPrimaryAdmin: boolean;
 }> {
-  const [federalManagers, regionalManagers, regions] = await Promise.all([
+  const [
+    developers,
+    federalManagers,
+    regionalManagers,
+    stationManagers,
+    stationOperators,
+    drivers,
+    passengers,
+    regions,
+    stations,
+    primaryAdminId,
+  ] = await Promise.all([
+    db.orm.public.Developer.orderBy((d) => d.createdAt.desc()).all(),
     db.orm.public.FederalManager.orderBy((f) => f.createdAt.desc()).all(),
     db.orm.public.RegionalManager.include('region')
       .orderBy((r) => r.createdAt.desc())
       .all(),
+    db.orm.public.StationManager.orderBy((sm) => sm.createdAt.desc()).all(),
+    db.orm.public.StationOperator.orderBy((so) => so.createdAt.desc()).all(),
+    db.orm.public.Driver.orderBy((dr) => dr.createdAt.desc()).all(),
+    db.orm.public.Passenger.orderBy((p) => p.createdAt.desc()).all(),
     db.orm.public.Region.orderBy((r) => r.name.asc()).all(),
+    db.orm.public.Station.all(),
+    getPrimarySystemAdminId(),
   ]);
 
+  const isCurrentPrimaryAdmin = Boolean(currentAdminId && primaryAdminId && currentAdminId === primaryAdminId);
+  const stationMap = new Map(stations.map((s) => [s.id, `${s.name} (${s.city})`]));
+
   const accounts: ManagedAccountView[] = [
+    ...developers.map((d) => {
+      const isPrimary = d.id === primaryAdminId;
+      return {
+        id: d.id,
+        name: d.name,
+        email: d.email,
+        phone: d.phone,
+        role: 'Developer' as const,
+        scope: isPrimary ? 'Primary System Admin' : 'System Administration',
+        regionId: null,
+        isActive: d.isActive,
+        failedAttempts: d.failedAttempts,
+        lockedUntil: d.lockedUntil ? d.lockedUntil.toISOString() : null,
+        preferredLang: d.preferredLang,
+        createdAt: d.createdAt.toISOString(),
+        isPrimaryAdmin: isPrimary,
+        // First (primary) System Admin can manage all OTHER System Admins.
+        canManage: isCurrentPrimaryAdmin && !isPrimary,
+      };
+    }),
     ...federalManagers.map((f) => ({
       id: f.id,
       name: f.name,
@@ -534,6 +642,7 @@ export async function listTopTierAccounts(): Promise<{
       lockedUntil: f.lockedUntil ? f.lockedUntil.toISOString() : null,
       preferredLang: f.preferredLang,
       createdAt: f.createdAt.toISOString(),
+      canManage: false,
     })),
     ...regionalManagers.map((r) => ({
       id: r.id,
@@ -548,6 +657,67 @@ export async function listTopTierAccounts(): Promise<{
       lockedUntil: r.lockedUntil ? r.lockedUntil.toISOString() : null,
       preferredLang: r.preferredLang,
       createdAt: r.createdAt.toISOString(),
+      canManage: false,
+    })),
+    ...stationManagers.map((sm) => ({
+      id: sm.id,
+      name: sm.name,
+      email: sm.email,
+      phone: sm.phone,
+      role: 'StationManager' as const,
+      scope: stationMap.get(sm.stationId) ?? sm.stationId,
+      regionId: null,
+      isActive: sm.isActive,
+      failedAttempts: sm.failedAttempts,
+      lockedUntil: sm.lockedUntil ? sm.lockedUntil.toISOString() : null,
+      preferredLang: sm.preferredLang,
+      createdAt: sm.createdAt.toISOString(),
+      canManage: false,
+    })),
+    ...stationOperators.map((so) => ({
+      id: so.id,
+      name: so.name,
+      email: so.email,
+      phone: so.phone,
+      role: 'StationOperator' as const,
+      scope: stationMap.get(so.assignedStationId) ?? so.assignedStationId,
+      regionId: null,
+      isActive: so.isActive,
+      failedAttempts: so.failedAttempts,
+      lockedUntil: so.lockedUntil ? so.lockedUntil.toISOString() : null,
+      preferredLang: so.preferredLang,
+      createdAt: so.createdAt.toISOString(),
+      canManage: false,
+    })),
+    ...drivers.map((dr) => ({
+      id: dr.id,
+      name: dr.name,
+      email: '',
+      phone: dr.phone,
+      role: 'Driver' as const,
+      scope: `License: ${dr.licenseNo}`,
+      regionId: null,
+      isActive: dr.isActive,
+      failedAttempts: dr.failedAttempts,
+      lockedUntil: dr.lockedUntil ? dr.lockedUntil.toISOString() : null,
+      preferredLang: dr.preferredLang,
+      createdAt: dr.createdAt.toISOString(),
+      canManage: true,
+    })),
+    ...passengers.map((p) => ({
+      id: p.id,
+      name: p.name,
+      email: '',
+      phone: p.phone,
+      role: 'Passenger' as const,
+      scope: 'Passenger Account',
+      regionId: null,
+      isActive: p.isActive,
+      failedAttempts: p.failedAttempts,
+      lockedUntil: p.lockedUntil ? p.lockedUntil.toISOString() : null,
+      preferredLang: p.preferredLang,
+      createdAt: p.createdAt.toISOString(),
+      canManage: true,
     })),
   ];
 
@@ -558,131 +728,62 @@ export async function listTopTierAccounts(): Promise<{
       name: reg.name,
       code: reg.code,
     })),
+    primaryAdminId,
+    isCurrentPrimaryAdmin,
   };
 }
 
-export async function provisionTopTierAccount(
+export async function provisionSystemAdminAccount(
   input: ProvisionAccountInput,
-  developerId: string,
+  actorDeveloperId: string,
 ): Promise<ManagedAccountView> {
-  const passwordHash = await bcrypt.hash(input.password, 10);
-  const now = new Date();
-
-  if (input.role === 'FederalManager') {
-    const [existingByEmail, existingByPhone] = await Promise.all([
-      db.orm.public.FederalManager.where({ email: input.email }).first(),
-      db.orm.public.FederalManager.where({ phone: input.phone }).first(),
-    ]);
-
-    if (existingByEmail || existingByPhone) {
-      throw Errors.conflict(
-        'ACCOUNT_ALREADY_EXISTS',
-        'A Federal Manager with this email or phone already exists',
-      );
-    }
-
-    const created = await db.transaction(async (tx) => {
-      const fm = await tx.orm.public.FederalManager.create({
-        name: input.name,
-        email: input.email,
-        phone: input.phone,
-        passwordHash,
-        preferredLang: input.preferredLang,
-        isActive: true,
-        registeredByDevId: developerId,
-        updatedAt: now,
-      });
-
-      await logAudit(
-        {
-          entityType: 'FederalManager',
-          entityId: fm.id,
-          action: 'FEDERAL_MANAGER_PROVISIONED',
-          newValue: {
-            id: fm.id,
-            name: fm.name,
-            email: fm.email,
-            phone: fm.phone,
-            isActive: fm.isActive,
-          },
-          actorId: developerId,
-          actorRole: 'DEVELOPER',
-          channel: 'Web',
-        },
-        tx,
-      );
-
-      return fm;
-    });
-
-    return {
-      id: created.id,
-      name: created.name,
-      email: created.email,
-      phone: created.phone,
-      role: 'FederalManager',
-      scope: 'National (Ministry of Logistics)',
-      regionId: null,
-      isActive: created.isActive,
-      failedAttempts: created.failedAttempts,
-      lockedUntil: null,
-      preferredLang: created.preferredLang,
-      createdAt: created.createdAt.toISOString(),
-    };
-  }
-
-  const region = await db.orm.public.Region.where({ id: input.regionId! }).first();
-  if (!region) {
-    throw Errors.notFound('REGION_NOT_FOUND', 'Target region does not exist');
-  }
-
   const [existingByEmail, existingByPhone] = await Promise.all([
-    db.orm.public.RegionalManager.where({ email: input.email }).first(),
-    db.orm.public.RegionalManager.where({ phone: input.phone }).first(),
+    db.orm.public.Developer.where({ email: input.email }).first(),
+    db.orm.public.Developer.where({ phone: input.phone }).first(),
   ]);
 
   if (existingByEmail || existingByPhone) {
     throw Errors.conflict(
       'ACCOUNT_ALREADY_EXISTS',
-      'A Regional Manager with this email or phone already exists',
+      'A System Admin account with this email or phone already exists',
     );
   }
 
+  const passwordHash = await bcrypt.hash(input.password, 10);
+  const now = new Date();
+
   const created = await db.transaction(async (tx) => {
-    const rm = await tx.orm.public.RegionalManager.create({
+    const dev = await tx.orm.public.Developer.create({
       name: input.name,
       email: input.email,
       phone: input.phone,
       passwordHash,
       preferredLang: input.preferredLang,
-      regionId: region.id,
       isActive: true,
-      registeredByDevId: developerId,
+      readOnlyAccess: true,
       updatedAt: now,
     });
 
     await logAudit(
       {
-        entityType: 'RegionalManager',
-        entityId: rm.id,
-        action: 'REGIONAL_MANAGER_PROVISIONED',
+        entityType: 'Developer',
+        entityId: dev.id,
+        action: 'SYSTEM_ADMIN_CREATED',
         newValue: {
-          id: rm.id,
-          name: rm.name,
-          email: rm.email,
-          phone: rm.phone,
-          regionId: region.id,
-          regionCode: region.code,
-          isActive: rm.isActive,
+          id: dev.id,
+          name: dev.name,
+          email: dev.email,
+          phone: dev.phone,
+          isActive: dev.isActive,
         },
-        actorId: developerId,
+        actorId: actorDeveloperId,
         actorRole: 'DEVELOPER',
         channel: 'Web',
       },
       tx,
     );
 
-    return rm;
+    return dev;
   });
 
   return {
@@ -690,39 +791,54 @@ export async function provisionTopTierAccount(
     name: created.name,
     email: created.email,
     phone: created.phone,
-    role: 'RegionalManager',
-    scope: `${region.name} (${region.code})`,
-    regionId: region.id,
+    role: 'Developer',
+    scope: 'System Administration',
+    regionId: null,
     isActive: created.isActive,
     failedAttempts: created.failedAttempts,
     lockedUntil: null,
     preferredLang: created.preferredLang,
     createdAt: created.createdAt.toISOString(),
+    canManage: false,
   };
 }
 
-export async function toggleTopTierAccountStatus(
+export async function toggleManageableAccountStatus(
   id: string,
   input: ToggleAccountStatusInput,
   developerId: string,
 ) {
   const now = new Date();
 
-  if (input.role === 'FederalManager') {
-    const existing = await db.orm.public.FederalManager.where({ id }).first();
+  if (input.role === 'Developer') {
+    const primaryAdminId = await getPrimarySystemAdminId();
+    if (!primaryAdminId || developerId !== primaryAdminId) {
+      throw Errors.forbidden(
+        'PRIMARY_ADMIN_REQUIRED',
+        'Only the primary (first) System Admin can suspend or activate other System Admin accounts',
+      );
+    }
+    if (id === primaryAdminId || id === developerId) {
+      throw Errors.forbidden(
+        'CANNOT_MANAGE_PRIMARY_ADMIN',
+        'The primary System Admin account cannot be suspended or deactivated here',
+      );
+    }
+
+    const existing = await db.orm.public.Developer.where({ id }).first();
     if (!existing) {
-      throw Errors.notFound('ACCOUNT_NOT_FOUND', 'Federal Manager account not found');
+      throw Errors.notFound('ACCOUNT_NOT_FOUND', 'System Admin account not found');
     }
 
     await db.transaction(async (tx) => {
-      await tx.orm.public.FederalManager.where({ id }).update({
+      await tx.orm.public.Developer.where({ id }).update({
         isActive: input.isActive,
         updatedAt: now,
       });
 
       await logAudit(
         {
-          entityType: 'FederalManager',
+          entityType: 'Developer',
           entityId: id,
           action: 'ACCOUNT_STATUS_TOGGLED',
           oldValue: { isActive: existing.isActive },
@@ -737,25 +853,66 @@ export async function toggleTopTierAccountStatus(
 
     return {
       id: existing.id,
-      role: 'FederalManager' as const,
+      role: 'Developer' as const,
       isActive: input.isActive,
     };
   }
 
-  const existing = await db.orm.public.RegionalManager.where({ id }).first();
+  if (input.role !== 'Passenger' && input.role !== 'Driver') {
+    throw Errors.forbidden(
+      'ACCOUNT_PROTECTED',
+      'Only Passenger, Driver, or (as primary admin) other System Admin accounts can be managed',
+    );
+  }
+
+  if (input.role === 'Passenger') {
+    const existing = await db.orm.public.Passenger.where({ id }).first();
+    if (!existing) {
+      throw Errors.notFound('ACCOUNT_NOT_FOUND', 'Passenger account not found');
+    }
+
+    await db.transaction(async (tx) => {
+      await tx.orm.public.Passenger.where({ id }).update({
+        isActive: input.isActive,
+        updatedAt: now,
+      });
+
+      await logAudit(
+        {
+          entityType: 'Passenger',
+          entityId: id,
+          action: 'ACCOUNT_STATUS_TOGGLED',
+          oldValue: { isActive: existing.isActive },
+          newValue: { isActive: input.isActive },
+          actorId: developerId,
+          actorRole: 'DEVELOPER',
+          channel: 'Web',
+        },
+        tx,
+      );
+    });
+
+    return {
+      id: existing.id,
+      role: 'Passenger' as const,
+      isActive: input.isActive,
+    };
+  }
+
+  const existing = await db.orm.public.Driver.where({ id }).first();
   if (!existing) {
-    throw Errors.notFound('ACCOUNT_NOT_FOUND', 'Regional Manager account not found');
+    throw Errors.notFound('ACCOUNT_NOT_FOUND', 'Driver account not found');
   }
 
   await db.transaction(async (tx) => {
-    await tx.orm.public.RegionalManager.where({ id }).update({
+    await tx.orm.public.Driver.where({ id }).update({
       isActive: input.isActive,
       updatedAt: now,
     });
 
     await logAudit(
       {
-        entityType: 'RegionalManager',
+        entityType: 'Driver',
         entityId: id,
         action: 'ACCOUNT_STATUS_TOGGLED',
         oldValue: { isActive: existing.isActive },
@@ -770,25 +927,40 @@ export async function toggleTopTierAccountStatus(
 
   return {
     id: existing.id,
-    role: 'RegionalManager' as const,
+    role: 'Driver' as const,
     isActive: input.isActive,
   };
 }
 
-export async function unlockTopTierAccount(
+export async function unlockManageableAccount(
   id: string,
   input: UnlockAccountInput,
   developerId: string,
 ) {
   const now = new Date();
-  if (input.role === 'FederalManager') {
-    const existing = await db.orm.public.FederalManager.where({ id }).first();
+
+  if (input.role === 'Developer') {
+    const primaryAdminId = await getPrimarySystemAdminId();
+    if (!primaryAdminId || developerId !== primaryAdminId) {
+      throw Errors.forbidden(
+        'PRIMARY_ADMIN_REQUIRED',
+        'Only the primary (first) System Admin can unlock other System Admin accounts',
+      );
+    }
+    if (id === primaryAdminId || id === developerId) {
+      throw Errors.forbidden(
+        'CANNOT_MANAGE_PRIMARY_ADMIN',
+        'Use profile settings to manage the primary System Admin account',
+      );
+    }
+
+    const existing = await db.orm.public.Developer.where({ id }).first();
     if (!existing) {
-      throw Errors.notFound('ACCOUNT_NOT_FOUND', 'Federal Manager account not found');
+      throw Errors.notFound('ACCOUNT_NOT_FOUND', 'System Admin account not found');
     }
 
     await db.transaction(async (tx) => {
-      await tx.orm.public.FederalManager.where({ id }).update({
+      await tx.orm.public.Developer.where({ id }).update({
         failedAttempts: 0,
         lockedUntil: null,
         updatedAt: now,
@@ -796,7 +968,7 @@ export async function unlockTopTierAccount(
 
       await logAudit(
         {
-          entityType: 'FederalManager',
+          entityType: 'Developer',
           entityId: id,
           action: 'ACCOUNT_LOCKOUT_CLEARED',
           oldValue: {
@@ -814,19 +986,65 @@ export async function unlockTopTierAccount(
 
     return {
       id: existing.id,
-      role: 'FederalManager' as const,
+      role: 'Developer' as const,
       failedAttempts: 0,
       lockedUntil: null,
     };
   }
 
-  const existing = await db.orm.public.RegionalManager.where({ id }).first();
+  if (input.role !== 'Passenger' && input.role !== 'Driver') {
+    throw Errors.forbidden(
+      'ACCOUNT_PROTECTED',
+      'Only Passenger, Driver, or (as primary admin) other System Admin accounts can be unlocked',
+    );
+  }
+
+  if (input.role === 'Passenger') {
+    const existing = await db.orm.public.Passenger.where({ id }).first();
+    if (!existing) {
+      throw Errors.notFound('ACCOUNT_NOT_FOUND', 'Passenger account not found');
+    }
+
+    await db.transaction(async (tx) => {
+      await tx.orm.public.Passenger.where({ id }).update({
+        failedAttempts: 0,
+        lockedUntil: null,
+        updatedAt: now,
+      });
+
+      await logAudit(
+        {
+          entityType: 'Passenger',
+          entityId: id,
+          action: 'ACCOUNT_LOCKOUT_CLEARED',
+          oldValue: {
+            failedAttempts: existing.failedAttempts,
+            lockedUntil: existing.lockedUntil?.toISOString() ?? null,
+          },
+          newValue: { failedAttempts: 0, lockedUntil: null },
+          actorId: developerId,
+          actorRole: 'DEVELOPER',
+          channel: 'Web',
+        },
+        tx,
+      );
+    });
+
+    return {
+      id: existing.id,
+      role: 'Passenger' as const,
+      failedAttempts: 0,
+      lockedUntil: null,
+    };
+  }
+
+  const existing = await db.orm.public.Driver.where({ id }).first();
   if (!existing) {
-    throw Errors.notFound('ACCOUNT_NOT_FOUND', 'Regional Manager account not found');
+    throw Errors.notFound('ACCOUNT_NOT_FOUND', 'Driver account not found');
   }
 
   await db.transaction(async (tx) => {
-    await tx.orm.public.RegionalManager.where({ id }).update({
+    await tx.orm.public.Driver.where({ id }).update({
       failedAttempts: 0,
       lockedUntil: null,
       updatedAt: now,
@@ -834,7 +1052,7 @@ export async function unlockTopTierAccount(
 
     await logAudit(
       {
-        entityType: 'RegionalManager',
+        entityType: 'Driver',
         entityId: id,
         action: 'ACCOUNT_LOCKOUT_CLEARED',
         oldValue: {
@@ -852,9 +1070,138 @@ export async function unlockTopTierAccount(
 
   return {
     id: existing.id,
-    role: 'RegionalManager' as const,
+    role: 'Driver' as const,
     failedAttempts: 0,
     lockedUntil: null,
+  };
+}
+
+export async function changeDeveloperPassword(
+  developerId: string,
+  input: ChangeDeveloperPasswordInput,
+) {
+  const developer = await db.orm.public.Developer.where({ id: developerId }).first();
+  if (!developer) {
+    throw Errors.notFound('ACCOUNT_NOT_FOUND', 'System Admin account not found');
+  }
+
+  const matches = await bcrypt.compare(input.currentPassword, developer.passwordHash);
+  if (!matches) {
+    throw Errors.unauthorized('INVALID_CREDENTIALS', 'Current password is incorrect');
+  }
+
+  if (input.currentPassword === input.newPassword) {
+    throw Errors.badRequest(
+      'PASSWORD_UNCHANGED',
+      'New password must be different from your current password',
+    );
+  }
+
+  const passwordHash = await bcrypt.hash(input.newPassword, 10);
+  const now = new Date();
+
+  await db.transaction(async (tx) => {
+    await tx.orm.public.Developer.where({ id: developerId }).update({
+      passwordHash,
+      updatedAt: now,
+    });
+
+    await logAudit(
+      {
+        entityType: 'Developer',
+        entityId: developerId,
+        action: 'SYSTEM_ADMIN_PASSWORD_CHANGED',
+        actorId: developerId,
+        actorRole: 'DEVELOPER',
+        channel: 'Web',
+      },
+      tx,
+    );
+  });
+
+  return { changed: true };
+}
+
+export async function deleteDeveloperAccount(
+  developerId: string,
+  input: DeleteDeveloperAccountInput,
+) {
+  const developer = await db.orm.public.Developer.where({ id: developerId }).first();
+  if (!developer) {
+    throw Errors.notFound('ACCOUNT_NOT_FOUND', 'System Admin account not found');
+  }
+
+  const matches = await bcrypt.compare(input.password, developer.passwordHash);
+  if (!matches) {
+    throw Errors.unauthorized('INVALID_CREDENTIALS', 'Password confirmation is incorrect');
+  }
+
+  const [fedRefs, regRefs] = await Promise.all([
+    db.orm.public.FederalManager.where({ registeredByDevId: developerId }).all(),
+    db.orm.public.RegionalManager.where({ registeredByDevId: developerId }).all(),
+  ]);
+
+  const hasReferences = fedRefs.length > 0 || regRefs.length > 0;
+  const now = new Date();
+
+  if (hasReferences) {
+    await db.transaction(async (tx) => {
+      await tx.orm.public.Developer.where({ id: developerId }).update({
+        isActive: false,
+        updatedAt: now,
+      });
+
+      await logAudit(
+        {
+          entityType: 'Developer',
+          entityId: developerId,
+          action: 'SYSTEM_ADMIN_ACCOUNT_DEACTIVATED',
+          oldValue: { isActive: developer.isActive },
+          newValue: {
+            isActive: false,
+            reason: 'SELF_DELETE_WITH_PROVISION_REFERENCES',
+          },
+          actorId: developerId,
+          actorRole: 'DEVELOPER',
+          channel: 'Web',
+        },
+        tx,
+      );
+    });
+
+    return {
+      deleted: false,
+      deactivated: true,
+      message:
+        'Your account has been permanently deactivated and signed out (retained only for historical manager provisioning records).',
+    };
+  }
+
+  await db.transaction(async (tx) => {
+    await logAudit(
+      {
+        entityType: 'Developer',
+        entityId: developerId,
+        action: 'SYSTEM_ADMIN_ACCOUNT_DELETED',
+        oldValue: {
+          id: developer.id,
+          name: developer.name,
+          email: developer.email,
+        },
+        actorId: developerId,
+        actorRole: 'DEVELOPER',
+        channel: 'Web',
+      },
+      tx,
+    );
+
+    await tx.orm.public.Developer.where({ id: developerId }).delete();
+  });
+
+  return {
+    deleted: true,
+    deactivated: false,
+    message: 'Your System Admin account has been deleted.',
   };
 }
 

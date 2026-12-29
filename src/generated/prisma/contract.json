@@ -36,6 +36,10 @@
       "model": "Payment",
       "namespace": "public"
     },
+    "QueueRequest": {
+      "model": "QueueRequest",
+      "namespace": "public"
+    },
     "Region": {
       "model": "Region",
       "namespace": "public"
@@ -170,6 +174,27 @@
               }
             ]
           },
+          "QueueRequestStatus": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "Pending",
+                "value": "Pending"
+              },
+              {
+                "name": "Approved",
+                "value": "Approved"
+              },
+              {
+                "name": "Rejected",
+                "value": "Rejected"
+              },
+              {
+                "name": "Cancelled",
+                "value": "Cancelled"
+              }
+            ]
+          },
           "ReservationStatus": {
             "codecId": "pg/text@1",
             "members": [
@@ -276,6 +301,31 @@
               {
                 "name": "suspended",
                 "value": "suspended"
+              }
+            ]
+          },
+          "VehicleType": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "MinibusStandard",
+                "value": "MinibusStandard"
+              },
+              {
+                "name": "MinibusHighRoof",
+                "value": "MinibusHighRoof"
+              },
+              {
+                "name": "MinibusCoaster",
+                "value": "MinibusCoaster"
+              },
+              {
+                "name": "Bus",
+                "value": "Bus"
+              },
+              {
+                "name": "Car",
+                "value": "Car"
               }
             ]
           }
@@ -707,6 +757,13 @@
           },
           "Driver": {
             "fields": {
+              "assignedRouteId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "createdAt": {
                 "nullable": false,
                 "type": {
@@ -825,6 +882,37 @@
               }
             },
             "relations": {
+              "assignedRoute": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "assignedRouteId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Route",
+                  "namespace": "public"
+                }
+              },
+              "queueRequests": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "driverId"
+                  ]
+                },
+                "to": {
+                  "model": "QueueRequest",
+                  "namespace": "public"
+                }
+              },
               "registeredByOperator": {
                 "cardinality": "N:1",
                 "nullable": false,
@@ -889,6 +977,9 @@
             },
             "storage": {
               "fields": {
+                "assignedRouteId": {
+                  "column": "assignedRouteId"
+                },
                 "createdAt": {
                   "column": "createdAt"
                 },
@@ -1561,6 +1652,288 @@
               "table": "Payment"
             }
           },
+          "QueueRequest": {
+            "fields": {
+              "channel": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "BookingChannel",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "decidedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "decidedByOperatorId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "driverId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "plannedDeparture": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "rejectionReason": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "routeId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "stationId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "status": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "QueueRequestStatus",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "tripId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "vehicleId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "waitingSeats": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "decidedByOperator": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "decidedByOperatorId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "StationOperator",
+                  "namespace": "public"
+                }
+              },
+              "driver": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "driverId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Driver",
+                  "namespace": "public"
+                }
+              },
+              "route": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "routeId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Route",
+                  "namespace": "public"
+                }
+              },
+              "station": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "stationId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Station",
+                  "namespace": "public"
+                }
+              },
+              "trip": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "tripId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Trip",
+                  "namespace": "public"
+                }
+              },
+              "vehicle": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "vehicleId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Vehicle",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "channel": {
+                  "column": "channel"
+                },
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "decidedAt": {
+                  "column": "decidedAt"
+                },
+                "decidedByOperatorId": {
+                  "column": "decidedByOperatorId"
+                },
+                "driverId": {
+                  "column": "driverId"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "plannedDeparture": {
+                  "column": "plannedDeparture"
+                },
+                "rejectionReason": {
+                  "column": "rejectionReason"
+                },
+                "routeId": {
+                  "column": "routeId"
+                },
+                "stationId": {
+                  "column": "stationId"
+                },
+                "status": {
+                  "column": "status"
+                },
+                "tripId": {
+                  "column": "tripId"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                },
+                "vehicleId": {
+                  "column": "vehicleId"
+                },
+                "waitingSeats": {
+                  "column": "waitingSeats"
+                }
+              },
+              "namespaceId": "public",
+              "table": "QueueRequest"
+            }
+          },
           "Region": {
             "fields": {
               "code": {
@@ -2170,6 +2543,21 @@
               }
             },
             "relations": {
+              "assignedDrivers": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "assignedRouteId"
+                  ]
+                },
+                "to": {
+                  "model": "Driver",
+                  "namespace": "public"
+                }
+              },
               "destinationStation": {
                 "cardinality": "N:1",
                 "nullable": false,
@@ -2199,6 +2587,21 @@
                 },
                 "to": {
                   "model": "Station",
+                  "namespace": "public"
+                }
+              },
+              "queueRequests": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "routeId"
+                  ]
+                },
+                "to": {
+                  "model": "QueueRequest",
                   "namespace": "public"
                 }
               },
@@ -2387,6 +2790,21 @@
                 },
                 "to": {
                   "model": "Route",
+                  "namespace": "public"
+                }
+              },
+              "queueRequests": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "stationId"
+                  ]
+                },
+                "to": {
+                  "model": "QueueRequest",
                   "namespace": "public"
                 }
               },
@@ -2825,6 +3243,21 @@
                   "namespace": "public"
                 }
               },
+              "queueRequestDecisions": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "decidedByOperatorId"
+                  ]
+                },
+                "to": {
+                  "model": "QueueRequest",
+                  "namespace": "public"
+                }
+              },
               "registeredByManager": {
                 "cardinality": "N:1",
                 "nullable": false,
@@ -3088,6 +3521,22 @@
                 },
                 "to": {
                   "model": "TripFlag",
+                  "namespace": "public"
+                }
+              },
+              "queueRequest": {
+                "cardinality": "1:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "tripId"
+                  ]
+                },
+                "to": {
+                  "model": "QueueRequest",
                   "namespace": "public"
                 }
               },
@@ -3587,6 +4036,13 @@
                   "kind": "scalar"
                 }
               },
+              "seatLayout": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "suspensionReason": {
                 "nullable": true,
                 "type": {
@@ -3602,6 +4058,19 @@
                   "typeParams": {
                     "precision": 3
                   }
+                }
+              },
+              "vehicleType": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "VehicleType",
+                  "namespaceId": "public",
+                  "plane": "domain"
                 }
               }
             },
@@ -3619,6 +4088,21 @@
                 },
                 "to": {
                   "model": "Driver",
+                  "namespace": "public"
+                }
+              },
+              "queueRequests": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "vehicleId"
+                  ]
+                },
+                "to": {
+                  "model": "QueueRequest",
                   "namespace": "public"
                 }
               },
@@ -3664,11 +4148,17 @@
                 "seatCapacity": {
                   "column": "seatCapacity"
                 },
+                "seatLayout": {
+                  "column": "seatLayout"
+                },
                 "suspensionReason": {
                   "column": "suspensionReason"
                 },
                 "updatedAt": {
                   "column": "updatedAt"
+                },
+                "vehicleType": {
+                  "column": "vehicleType"
                 }
               },
               "namespaceId": "public",
@@ -4024,6 +4514,11 @@
                 }
               ],
               "columns": {
+                "assignedRouteId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "createdAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -4132,6 +4627,25 @@
               "foreignKeys": [
                 {
                   "index": {
+                    "name": "Driver_assignedRouteId_idx_50c0ca2f"
+                  },
+                  "source": {
+                    "columns": [
+                      "assignedRouteId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Driver"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Route"
+                  }
+                },
+                {
+                  "index": {
                     "name": "Driver_registeredByOperatorId_idx_1ca73c76"
                   },
                   "source": {
@@ -4151,6 +4665,14 @@
                 }
               ],
               "indexes": [
+                {
+                  "columns": [
+                    "assignedRouteId"
+                  ],
+                  "name": "Driver_assignedRouteId_idx_50c0ca2f",
+                  "prefix": "Driver_assignedRouteId_idx",
+                  "unique": false
+                },
                 {
                   "columns": [
                     "registeredByOperatorId"
@@ -4723,6 +5245,301 @@
                 {
                   "columns": [
                     "txRef"
+                  ]
+                }
+              ]
+            },
+            "QueueRequest": {
+              "checks": [
+                {
+                  "expression": "\"channel\" IN ('Web', 'Mobile', 'USSD', 'WalkIn')",
+                  "name": "QueueRequest_channel_check_186db68b",
+                  "prefix": "QueueRequest_channel_check"
+                },
+                {
+                  "expression": "\"status\" IN ('Pending', 'Approved', 'Rejected', 'Cancelled')",
+                  "name": "QueueRequest_status_check_769b3142",
+                  "prefix": "QueueRequest_status_check"
+                }
+              ],
+              "columns": {
+                "channel": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "BookingChannel",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "createdAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "decidedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "decidedByOperatorId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "driverId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "plannedDeparture": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "rejectionReason": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "routeId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "stationId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "status": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "Pending"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "QueueRequestStatus",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "tripId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "vehicleId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "waitingSeats": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "QueueRequest_decidedByOperatorId_idx_3719d5d6"
+                  },
+                  "source": {
+                    "columns": [
+                      "decidedByOperatorId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "QueueRequest"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "StationOperator"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "QueueRequest_driverId_idx_8eed3317"
+                  },
+                  "source": {
+                    "columns": [
+                      "driverId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "QueueRequest"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Driver"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "QueueRequest_routeId_idx_91ae2fd6"
+                  },
+                  "source": {
+                    "columns": [
+                      "routeId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "QueueRequest"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Route"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "QueueRequest_stationId_idx_0626a60c"
+                  },
+                  "source": {
+                    "columns": [
+                      "stationId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "QueueRequest"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Station"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "QueueRequest_vehicleId_idx_e2df58fc"
+                  },
+                  "source": {
+                    "columns": [
+                      "vehicleId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "QueueRequest"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Vehicle"
+                  }
+                },
+                {
+                  "index": {
+                    "unique": [
+                      "tripId"
+                    ]
+                  },
+                  "source": {
+                    "columns": [
+                      "tripId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "QueueRequest"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Trip"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "decidedByOperatorId"
+                  ],
+                  "name": "QueueRequest_decidedByOperatorId_idx_3719d5d6",
+                  "prefix": "QueueRequest_decidedByOperatorId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "driverId"
+                  ],
+                  "name": "QueueRequest_driverId_idx_8eed3317",
+                  "prefix": "QueueRequest_driverId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "routeId"
+                  ],
+                  "name": "QueueRequest_routeId_idx_91ae2fd6",
+                  "prefix": "QueueRequest_routeId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "stationId"
+                  ],
+                  "name": "QueueRequest_stationId_idx_0626a60c",
+                  "prefix": "QueueRequest_stationId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "vehicleId"
+                  ],
+                  "name": "QueueRequest_vehicleId_idx_e2df58fc",
+                  "prefix": "QueueRequest_vehicleId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "tripId"
                   ]
                 }
               ]
@@ -6315,6 +7132,11 @@
                   "expression": "\"capabilityStatus\" IN ('passed', 'pending', 'suspended')",
                   "name": "Vehicle_capabilityStatus_check_b075bc64",
                   "prefix": "Vehicle_capabilityStatus_check"
+                },
+                {
+                  "expression": "\"vehicleType\" IN ('MinibusStandard', 'MinibusHighRoof', 'MinibusCoaster', 'Bus', 'Car')",
+                  "name": "Vehicle_vehicleType_check_d0ce93c4",
+                  "prefix": "Vehicle_vehicleType_check"
                 }
               ],
               "columns": {
@@ -6381,6 +7203,11 @@
                   "dataType": "pg/int4",
                   "nullable": false
                 },
+                "seatLayout": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "suspensionReason": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -6392,6 +7219,17 @@
                   "nullable": false,
                   "typeParams": {
                     "precision": 3
+                  }
+                },
+                "vehicleType": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "VehicleType",
+                    "namespaceId": "public",
+                    "plane": "storage"
                   }
                 }
               },
@@ -6481,6 +7319,15 @@
                 "Refunded"
               ]
             },
+            "QueueRequestStatus": {
+              "kind": "valueSet",
+              "values": [
+                "Pending",
+                "Approved",
+                "Rejected",
+                "Cancelled"
+              ]
+            },
             "ReservationStatus": {
               "kind": "valueSet",
               "values": [
@@ -6526,6 +7373,16 @@
                 "pending",
                 "suspended"
               ]
+            },
+            "VehicleType": {
+              "kind": "valueSet",
+              "values": [
+                "MinibusStandard",
+                "MinibusHighRoof",
+                "MinibusCoaster",
+                "Bus",
+                "Car"
+              ]
             }
           }
         },
@@ -6533,10 +7390,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "1e6b652b19473f8a03c3b2a96e8fb80fe8d970b309a8b29da96b8e2e33d89992"
+    "storageHash": "097553f3906cd3741c396948ece4029e45fa6815b6b5351492bc71d1b9048d89"
   },
   "execution": {
-    "executionHash": "68a108ac12a3a157bce65f093554ff291aa59e13dea221703b591b7519d108f1",
+    "executionHash": "14362c2b1462d5e1bc831d6a29c65b8eb93049d9e6a401acf4b366d04f36021b",
     "mutations": {
       "defaults": [
         {
@@ -6717,6 +7574,38 @@
           },
           "ref": {
             "entry": "Payment",
+            "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv4",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "QueueRequest",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "QueueRequest",
             "field": "updatedAt",
             "namespace": "public"
           }

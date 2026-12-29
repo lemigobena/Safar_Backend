@@ -1,4 +1,5 @@
 import { db } from '../config/db.js';
+import { publishReservationChanged, publishTripChanged } from '../realtime/liveEvents.js';
 import { env } from '../config/env.js';
 import { logAudit } from '../modules/audit/audit.service.js';
 import {
@@ -575,6 +576,8 @@ async function handlePassengerUssdRequest(input: UssdRequestInput): Promise<Ussd
         }),
       );
 
+      publishTripChanged(selectedTrip.id);
+
       const sms = await sendTicketReceiptSms({
         to: normalizedPhone,
         receipt: {
@@ -758,6 +761,7 @@ async function handlePassengerUssdRequest(input: UssdRequestInput): Promise<Ussd
 
       return { kind: 'CANCELLED' as const };
     });
+    publishReservationChanged({ bookingCode });
 
     if (outcome.kind === 'NOT_FOUND') {
       return makePassengerUssdResponse(input.sessionId, 'END', t.bookingNotFound, { lang });

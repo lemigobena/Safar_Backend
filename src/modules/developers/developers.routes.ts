@@ -3,6 +3,8 @@ import { authenticate } from '../../middlewares/auth.middleware.js';
 import { requireRoles } from '../../middlewares/rbac.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
 import {
+  changeDeveloperPasswordHandler,
+  deleteDeveloperAccountHandler,
   getConfigHandler,
   getDeveloperLogsHandler,
   getDiagnosticsHandler,
@@ -13,23 +15,19 @@ import {
   listServicesHandler,
   provisionAccountHandler,
   simulateUssdHandler,
-  startServiceHandler,
-  stopServiceHandler,
   toggleAccountStatusHandler,
   triggerSeatLockSweepHandler,
   unlockAccountHandler,
-  updateConfigHandler,
   verifyWebhookHandler,
 } from './developers.controller.js';
 import {
   accountParamsSchema,
-  gatewayHealthQuerySchema,
+  changeDeveloperPasswordSchema,
+  deleteDeveloperAccountSchema,
   provisionAccountSchema,
-  serviceParamsSchema,
   simulateUssdSchema,
   toggleAccountStatusSchema,
   unlockAccountSchema,
-  updateDeveloperConfigSchema,
   verifyWebhookSchema,
 } from './developers.schema.js';
 
@@ -41,16 +39,19 @@ router.get('/', getDiagnosticsHandler);
 router.get('/diagnostics', getDiagnosticsHandler);
 router.get('/runtime', getRuntimeTelemetryHandler);
 router.get('/logs', getDeveloperLogsHandler);
-router.get('/gateways', validate({ query: gatewayHealthQuerySchema }), getGatewaysHandler);
+router.get('/gateways', getGatewaysHandler);
 router.post('/gateways/verify-webhook', validate({ body: verifyWebhookSchema }), verifyWebhookHandler);
 router.get('/sms-outbox', getSmsOutboxHandler);
 router.post('/ussd/simulate', validate({ body: simulateUssdSchema }), simulateUssdHandler);
 router.post('/jobs/seat-lock-sweep', triggerSeatLockSweepHandler);
+
+// System configuration is strictly read-only (GET only).
 router.get('/config', getConfigHandler);
-router.patch('/config', validate({ body: updateDeveloperConfigSchema }), updateConfigHandler);
+
+// Services health monitor is strictly read-only (GET only — no start/stop endpoints).
 router.get('/services', listServicesHandler);
-router.post('/services/:id/stop', validate({ params: serviceParamsSchema }), stopServiceHandler);
-router.post('/services/:id/start', validate({ params: serviceParamsSchema }), startServiceHandler);
+
+// Accounts directory & System Admin creation; status/unlock restricted to Passenger & Driver.
 router.get('/accounts', listAccountsHandler);
 router.post('/accounts', validate({ body: provisionAccountSchema }), provisionAccountHandler);
 router.patch(
@@ -62,6 +63,18 @@ router.post(
   '/accounts/:id/unlock',
   validate({ params: accountParamsSchema, body: unlockAccountSchema }),
   unlockAccountHandler,
+);
+
+// System Admin self-service profile endpoints.
+router.post(
+  '/profile/change-password',
+  validate({ body: changeDeveloperPasswordSchema }),
+  changeDeveloperPasswordHandler,
+);
+router.delete(
+  '/profile',
+  validate({ body: deleteDeveloperAccountSchema }),
+  deleteDeveloperAccountHandler,
 );
 
 export default router;

@@ -80,6 +80,10 @@ function makeDriverToken(driverId: string, phone: string, name: string): string 
   });
 }
 
+async function registerOnRoute(driverId: string, routeId: string): Promise<void> {
+  await db.orm.public.Driver.where({ id: driverId }).update({ assignedRouteId: routeId });
+}
+
 async function cleanupExtraFixtures(extra: ExtraCleanupIds): Promise<void> {
   const driverTrips =
     extra.driverIds.length > 0
@@ -126,6 +130,9 @@ async function cleanupExtraFixtures(extra: ExtraCleanupIds): Promise<void> {
     await db.orm.public.Driver.where((d) => d.id.in(extra.driverIds)).deleteAll();
   }
   if (extra.routeIds.length > 0) {
+    await db.orm.public.Driver.where((d) => d.assignedRouteId.in(extra.routeIds)).updateAll({
+      assignedRouteId: null,
+    });
     await db.orm.public.Route.where((r) => r.id.in(extra.routeIds)).deleteAll();
   }
   if (extra.stationIds.length > 0) {
@@ -508,6 +515,7 @@ describe('Round-trip announcement & corridor demand duration integration', () =>
       licenseNo: `LIC-SL-${tag}`,
       licenseExpiry: betweenExpiry,
       registeredByOperatorId: fx.operatorId,
+      assignedRouteId: fx.outboundRouteId,
       updatedAt: now,
     });
     extra.driverIds.push(shortLicDriver.id);
@@ -597,6 +605,7 @@ describe('Round-trip announcement & corridor demand duration integration', () =>
       updatedAt: now,
     });
     extra.routeIds.push(oneWayRoute.id);
+    await registerOnRoute(fx.driverId, oneWayRoute.id);
 
     const token = makeDriverToken(fx.driverId, fx.driverPhone, `Fita-${fx.tag}`);
     const goingDep = new Date(now.getTime() + 4 * 60 * 60_000);
@@ -755,6 +764,7 @@ describe('Round-trip announcement & corridor demand duration integration', () =>
       updatedAt: now,
     });
     extra.routeIds.push(shortRoute.id);
+    await registerOnRoute(fx.driverId, shortRoute.id);
 
     const shortDemandRes = await apiRequest<{
       selectedCorridor: { estimatedDurationMinutes: number } | null;

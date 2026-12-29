@@ -3,11 +3,14 @@ import { sendSmsOrRetry } from '../../adapters/smsRetry.js';
 import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import type { Models } from '../../generated/prisma/contract.d.js';
+import { publishToDriver, publishTripChanged } from '../../realtime/liveEvents.js';
 import { isBeyondAdvanceWindow, MAX_ADVANCE_DAYS } from '../../utils/advanceWindow.js';
 import { formatEthiopianDateTime, getEthiopianDayBounds } from '../../utils/ethiopianTime.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
+import { type SeatRow, seatRowsOf, type VehicleType } from '../../utils/seatLayout.js';
 import { calculateTripDurationMs } from '../../utils/tripDuration.js';
 import { type DbExecutor, logAudit } from '../audit/audit.service.js';
+import { assertDriverMayUseRoute } from '../drivers/assignedRoute.js';
 import type {
   AnnounceRoundTripInput,
   AnnounceTripInput,
@@ -129,6 +132,8 @@ export interface DriverTripSummaryView {
   delayOrCancelNote: string | null;
   officialFareEtb: number;
   capacity: number;
+  vehicleType: VehicleType | null;
+  seatRows: SeatRow[] | null;
   bookedSeats: number;
   lockedSeats: number;
   availableSeats: number;
@@ -247,6 +252,8 @@ export async function listDriverTrips(driverId: string, query: DriverTripsQueryI
       delayOrCancelNote: trip.delayOrCancelNote,
       officialFareEtb: decimalToNumber(route.officialFare),
       capacity,
+      vehicleType: vehicle.vehicleType,
+      seatRows: seatRowsOf(vehicle),
       bookedSeats,
       lockedSeats,
       availableSeats: Math.max(0, capacity - bookedSeats - lockedSeats),
@@ -260,7 +267,7 @@ export async function listDriverTrips(driverId: string, query: DriverTripsQueryI
   return items;
 }
 
-interface TripTimeInterval {
+export interface TripTimeInterval {
   startMs: number;
   endMs: number;
 }
@@ -279,7 +286,7 @@ interface AnnouncedTripSpec {
   leg?: 'going' | 'return';
 }
 
-interface CreatedTripRow {
+export interface CreatedTripRow {
   id: string;
   routeId: string;
   stationId: string;
@@ -352,6 +359,8 @@ async function validateAnnounceTripBase(
   if (!route || !route.isActive || !route.originStation || !route.destinationStation) {
     throw Errors.notFound('ROUTE_NOT_FOUND', 'Selected route not found or inactive');
   }
+
+  await assertDriverMayUseRoute(driver.assignedRouteId, route);
 
   if (input.stationId && input.stationId !== route.originStationId) {
     throw Errors.badRequest(
@@ -484,7 +493,12 @@ function mapAnnouncedTripResponse(params: {
   trip: CreatedTripRow;
   originStation: StationSummary;
   destinationStation: StationSummary;
-  vehicle: { plateNo: string; seatCapacity: number };
+  vehicle: {
+    plateNo: string;
+    vehicleType: VehicleType | null;
+    seatCapacity: number;
+    seatLayout: string | null;
+  };
   offeredSeats: number;
   officialFareEtb: number;
 }) {
@@ -507,6 +521,8 @@ function mapAnnouncedTripResponse(params: {
     delayOrCancelNote: null,
     officialFareEtb,
     capacity: vehicle.seatCapacity,
+    vehicleType: vehicle.vehicleType,
+    seatRows: seatRowsOf(vehicle),
     offeredSeats,
     bookedSeats: 0,
     lockedSeats: 0,
@@ -518,65 +534,78 @@ function mapAnnouncedTripResponse(params: {
   };
 }
 
-export async function announceDriverTrip(driverId: string, input: AnnounceTripInput) {
-  const now = new Date();
-  const {
-    depDate,
-    vehicle,
-    offeredSeats,
-    route,
-    originStation,
-    destinationStation,
-    officialFareEtb,
-  } = await validateAnnounceTripBase(driverId, input, now);
+export type SingleTripPlan = Awaited<ReturnType<typeof planSingleTrip>>;
 
-  const newStartMs = depDate.getTime();
-  const newDurationMs = calculateTripDurationMs(
-    route.distanceKm,
+/** Checks everything about one trip that does not depend on the driver's other trips. */
+export async function planSingleTrip(driverId: string, input: AnnounceTripInput, now: Date) {
+  const base = await validateAnnounceTripBase(driverId, input, now);
+  const startMs = base.depDate.getTime();
+  const durationMs = calculateTripDurationMs(
+    base.route.distanceKm,
     env.TRIP_AVERAGE_SPEED_KMH,
     env.TRIP_DEFAULT_DURATION_MINUTES,
   );
-  const newInterval: TripTimeInterval = {
-    startMs: newStartMs,
-    endMs: newStartMs + newDurationMs,
-  };
+  const interval: TripTimeInterval = { startMs, endMs: startMs + durationMs };
+  return { ...base, driverId, channel: input.channel, now, interval };
+}
 
-  const created = await db.transaction(async (tx) => {
-    // Update the driver row first so concurrent announcements for this driver serialize on the row lock.
-    await tx.orm.public.Driver.where({ id: driverId }).update({ updatedAt: now });
+/** Locks the driver row, so everything that books this driver's time runs one after another. */
+export async function lockDriver(tx: DbExecutor, driverId: string, now: Date): Promise<void> {
+  await tx.orm.public.Driver.where({ id: driverId }).update({ updatedAt: now });
+}
 
-    await assertNoTripOverlap(tx, driverId, vehicle.id, [newInterval]);
+export async function assertSingleTripFits(tx: DbExecutor, plan: SingleTripPlan): Promise<void> {
+  await assertNoTripOverlap(tx, plan.driverId, plan.vehicle.id, [plan.interval]);
+}
 
-    const [trip] = await createAndAuditAnnouncedTrips(tx, [
-      {
-        routeId: route.id,
-        stationId: route.originStationId,
-        driverId,
-        vehicleId: vehicle.id,
-        plateNo: vehicle.plateNo,
-        plannedDeparture: depDate,
-        offeredSeats,
-        officialFareEtb,
-        channel: input.channel,
-        now,
-      },
-    ]);
+/** Creates the planned trip. The caller must hold the driver lock. */
+export async function createSingleTrip(
+  tx: DbExecutor,
+  plan: SingleTripPlan,
+): Promise<CreatedTripRow> {
+  await assertSingleTripFits(tx, plan);
 
-    if (!trip) {
-      throw new Error('Failed to create announced trip');
-    }
+  const [trip] = await createAndAuditAnnouncedTrips(tx, [
+    {
+      routeId: plan.route.id,
+      stationId: plan.route.originStationId,
+      driverId: plan.driverId,
+      vehicleId: plan.vehicle.id,
+      plateNo: plan.vehicle.plateNo,
+      plannedDeparture: plan.depDate,
+      offeredSeats: plan.offeredSeats,
+      officialFareEtb: plan.officialFareEtb,
+      channel: plan.channel,
+      now: plan.now,
+    },
+  ]);
 
-    return trip;
-  });
+  if (!trip) {
+    throw new Error('Failed to create announced trip');
+  }
 
+  return trip;
+}
+
+export function toAnnouncedTripView(plan: SingleTripPlan, trip: CreatedTripRow) {
   return mapAnnouncedTripResponse({
-    trip: created,
-    originStation,
-    destinationStation,
-    vehicle,
-    offeredSeats,
-    officialFareEtb,
+    trip,
+    originStation: plan.originStation,
+    destinationStation: plan.destinationStation,
+    vehicle: plan.vehicle,
+    offeredSeats: plan.offeredSeats,
+    officialFareEtb: plan.officialFareEtb,
   });
+}
+
+export async function announceDriverTrip(driverId: string, input: AnnounceTripInput) {
+  const plan = await planSingleTrip(driverId, input, new Date());
+  const created = await db.transaction(async (tx) => {
+    await lockDriver(tx, driverId, plan.now);
+    return createSingleTrip(tx, plan);
+  });
+  publishToDriver(driverId, { type: 'trip', tripId: created.id });
+  return toAnnouncedTripView(plan, created);
 }
 
 export async function announceDriverRoundTrip(driverId: string, input: AnnounceRoundTripInput) {
@@ -702,6 +731,7 @@ export async function announceDriverRoundTrip(driverId: string, input: AnnounceR
       returnTrip: createdReturn,
     };
   });
+  publishToDriver(driverId, { type: 'trip', tripId: goingTrip.id });
 
   return {
     trip: mapAnnouncedTripResponse({
@@ -823,6 +853,8 @@ export async function getDriverTripManifest(driverId: string, tripId: string) {
       delayOrCancelNote: trip.delayOrCancelNote,
       officialFareEtb: decimalToNumber(route.officialFare),
       capacity: vehicle.seatCapacity,
+      vehicleType: vehicle.vehicleType,
+      seatRows: seatRowsOf(vehicle),
       confirmedSeats: confirmedCount,
       lockedSeats: lockedCount,
       availableSeats: Math.max(0, vehicle.seatCapacity - confirmedCount - lockedCount),
@@ -1078,6 +1110,8 @@ export async function reportDriverTripDelayOrCancel(
     };
   });
 
+  publishTripChanged(trip.id);
+
   const origin = trip.route?.originStation?.city ?? 'Origin';
   const destination = trip.route?.destinationStation?.city ?? 'Destination';
 
@@ -1233,6 +1267,9 @@ export async function getTripSeatMap(
       type: '2+2' as const,
       columnsPerRow: 4,
       aisleAfterColumn: 2,
+      vehicleType: trip.vehicle.vehicleType,
+      // The real rows of this vehicle; draw these instead of 2+2 when present.
+      rows: seatRowsOf(trip.vehicle),
     },
     seats,
   };

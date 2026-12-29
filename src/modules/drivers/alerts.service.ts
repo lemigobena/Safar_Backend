@@ -5,9 +5,9 @@ import {
   getEthiopianDayBounds,
 } from '../../utils/ethiopianTime.js';
 import { decimalToNumber } from '../../utils/response.js';
+import { getDriverRoutes } from './assignedRoute.js';
 
 const ALERT_WINDOW_DAYS = 14;
-const CORRIDOR_LOOKBACK_DAYS = 30;
 const MAX_ALERTS = 50;
 const MS_PER_DAY = 24 * 60 * 60_000;
 const DEMAND_LEVELS = [10, 20, 40, 80] as const;
@@ -17,6 +17,8 @@ type DemandLevel = (typeof DEMAND_LEVELS)[number];
 export type DriverAlertType =
   | 'TRIP_APPROVED'
   | 'TRIP_REJECTED'
+  | 'QUEUE_APPROVED'
+  | 'QUEUE_REJECTED'
   | 'SETTLEMENT_PAID'
   | 'DEMAND_HIGH';
 
@@ -108,6 +110,44 @@ async function loadApprovalAlerts(
   return items;
 }
 
+async function loadQueueRequestAlerts(
+  driverId: string,
+  cutoff14Days: Date,
+): Promise<SortableAlert[]> {
+  const requests = await db.orm.public.QueueRequest.where({ driverId })
+    .where((q) => q.status.in(['Approved', 'Rejected']))
+    .where((q) => q.decidedAt.gte(cutoff14Days))
+    .include('route', (r) => r.include('originStation').include('destinationStation'))
+    .orderBy([(q) => q.decidedAt.desc(), (q) => q.id.asc()])
+    .limit(MAX_ALERTS)
+    .all();
+
+  const items: SortableAlert[] = [];
+  for (const request of requests) {
+    const cities = extractRouteCities(request.route);
+    if (!cities || !request.decidedAt) continue;
+    items.push({
+      atMs: request.decidedAt.getTime(),
+      alert: {
+        id: `queue:${request.id}`,
+        type: request.status === 'Approved' ? 'QUEUE_APPROVED' : 'QUEUE_REJECTED',
+        at: request.decidedAt.toISOString(),
+        tripId: request.tripId,
+        origin: cities.origin,
+        destination: cities.destination,
+        plannedDeparture: request.plannedDeparture.toISOString(),
+        approvalCode: null,
+        reason: request.rejectionReason,
+        amountEtb: null,
+        seats: null,
+        date: null,
+      },
+    });
+  }
+
+  return items;
+}
+
 async function loadSettlementAlerts(
   driverId: string,
   cutoff14Days: Date,
@@ -154,52 +194,8 @@ async function loadDemandAlerts(
   driverId: string,
   now: Date,
   cutoff14Days: Date,
-  cutoff30Days: Date,
 ): Promise<SortableAlert[]> {
-  const recentTrips = await db.orm.public.Trip.where({ driverId })
-    .where((t) => t.plannedDeparture.gte(cutoff30Days))
-    .include('route')
-    .all();
-
-  const corridors = new Map<
-    string,
-    { originStationId: string; destinationStationId: string }
-  >();
-  for (const trip of recentTrips) {
-    const route = trip.route;
-    if (!route) continue;
-    const s1 = route.originStationId;
-    const s2 = route.destinationStationId;
-    const key = s1 < s2 ? `${s1}<->${s2}` : `${s2}<->${s1}`;
-    if (!corridors.has(key)) {
-      corridors.set(key, { originStationId: s1, destinationStationId: s2 });
-    }
-  }
-
-  if (corridors.size === 0) {
-    return [];
-  }
-
-  const corridorPairs = [...corridors.values()];
-  const activeRoutes = await db.orm.public.Route.where({ isActive: true })
-    .where((r, { fns }) =>
-      fns.or(
-        ...corridorPairs.flatMap(({ originStationId, destinationStationId }) => [
-          fns.and(
-            r.originStationId.eq(originStationId),
-            r.destinationStationId.eq(destinationStationId),
-          ),
-          fns.and(
-            r.originStationId.eq(destinationStationId),
-            r.destinationStationId.eq(originStationId),
-          ),
-        ]),
-      ),
-    )
-    .include('originStation')
-    .include('destinationStation')
-    .all();
-
+  const activeRoutes = await getDriverRoutes(driverId);
   if (activeRoutes.length === 0) {
     return [];
   }
@@ -287,21 +283,21 @@ async function loadDemandAlerts(
   return items;
 }
 
-/** Builds the driver's alert feed (approvals, settlements, and corridor demand spikes) for the last 14 days. */
+/** Builds the driver's alert feed (approvals, queue request answers, settlements, and corridor demand spikes) for the last 14 days. */
 export async function getDriverAlerts(
   driverId: string,
   now: Date = new Date(),
 ): Promise<DriverAlertsResponse> {
   const cutoff14Days = new Date(now.getTime() - ALERT_WINDOW_DAYS * MS_PER_DAY);
-  const cutoff30Days = new Date(now.getTime() - CORRIDOR_LOOKBACK_DAYS * MS_PER_DAY);
 
-  const [approvalAlerts, settlementAlerts, demandAlerts] = await Promise.all([
+  const [approvalAlerts, queueAlerts, settlementAlerts, demandAlerts] = await Promise.all([
     loadApprovalAlerts(driverId, cutoff14Days),
+    loadQueueRequestAlerts(driverId, cutoff14Days),
     loadSettlementAlerts(driverId, cutoff14Days),
-    loadDemandAlerts(driverId, now, cutoff14Days, cutoff30Days),
+    loadDemandAlerts(driverId, now, cutoff14Days),
   ]);
 
-  const combined = [...approvalAlerts, ...settlementAlerts, ...demandAlerts];
+  const combined = [...approvalAlerts, ...queueAlerts, ...settlementAlerts, ...demandAlerts];
   combined.sort((a, b) => {
     const timeDiff = b.atMs - a.atMs;
     if (timeDiff !== 0) return timeDiff;

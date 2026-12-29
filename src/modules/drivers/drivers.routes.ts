@@ -11,6 +11,7 @@ import {
   getDriverSettlementsHandler,
   getDriverTripSettlementHandler,
   getDriverVehiclesHandler,
+  openDriverLiveHandler,
 } from './drivers.controller.js';
 import { demandQuerySchema } from './drivers.schema.js';
 import {
@@ -51,6 +52,7 @@ router.get('/demand', validate({ query: demandQuerySchema }), getDriverDemandHan
 router.get('/trips', validate({ query: driverTripsQuerySchema }), listDriverTripsHandler);
 router.get('/settlements', getDriverSettlementsHandler);
 router.get('/alerts', getDriverAlertsHandler);
+router.get('/live', openDriverLiveHandler);
 router.get(
   '/trips/:id/settlement',
   validate({ params: tripIdParamsSchema }),

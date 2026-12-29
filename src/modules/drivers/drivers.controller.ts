@@ -1,4 +1,5 @@
 import type { RequestHandler } from 'express';
+import { openLiveConnection } from '../../realtime/liveEvents.js';
 import { Errors, sendSuccess } from '../../utils/response.js';
 import { getDriverVehicles } from '../vehicles/vehicles.service.js';
 import { getDriverAlerts } from './alerts.service.js';
@@ -27,7 +28,7 @@ export const getDriverDemandHandler: RequestHandler = async (req, res) => {
     throw Errors.unauthorized();
   }
   const query = (req.validated?.query ?? req.query) as DemandQueryInput;
-  const demand = await getDriverDemand(query);
+  const demand = await getDriverDemand(req.user.id, query);
   sendSuccess(res, demand, 200);
 };
 
@@ -48,6 +49,13 @@ export const getDriverTripSettlementHandler: RequestHandler = async (req, res) =
   const tripId = validated?.id ?? (Array.isArray(raw) ? (raw[0] ?? '') : (raw ?? ''));
   const ledger = await getDriverTripSettlement(req.user.id, tripId);
   sendSuccess(res, { settlement: ledger }, 200);
+};
+
+export const openDriverLiveHandler: RequestHandler = (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  openLiveConnection(req.user.id, res);
 };
 
 export const getDriverAlertsHandler: RequestHandler = async (req, res) => {
