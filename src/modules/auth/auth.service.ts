@@ -576,7 +576,9 @@ export async function loginStationOperator(input: StationLoginInput) {
   }
 
   const op = store.operators.find(
-    (item) => item.email.toLowerCase() === id || item.phone.toLowerCase() === id,
+    (item) =>
+      !item.isDeleted &&
+      (item.email.toLowerCase() === id || item.phone.toLowerCase() === id),
   );
 
   if (!op) {

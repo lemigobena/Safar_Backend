@@ -33,7 +33,9 @@ export interface StationOperatorEntity {
   passwordHash: string;
   assignedStationId: string;
   stationName: string;
+  preferredLanguage?: 'EN' | 'AM' | 'AO';
   isActive: boolean;
+  isDeleted?: boolean;
   suspendedReason?: string;
 }
 
@@ -58,6 +60,9 @@ export interface DriverEntity {
   plateNo: string;
   seatCapacity: number;
   status: 'Active' | 'License Expired' | 'Suspended';
+  suspendedReason?: string;
+  pinHash?: string;
+  stationId?: string;
   registeredByOperatorId: string;
   createdAt: string;
 }
@@ -196,11 +201,25 @@ export interface AuditLogEntity {
   createdAt: string;
 }
 
+export interface RouteTariffEntity {
+  id: string;
+  stationId: string;
+  origin: string;
+  destination: string;
+  routeName: string;
+  stops: number;
+  officialFareEtb: number;
+  isActive: boolean;
+  lastUpdatedAt: string;
+  updatedByName: string;
+}
+
 export interface SafarMemoryStore {
   operators: StationOperatorEntity[];
   stationManagers: StationManagerEntity[];
   drivers: DriverEntity[];
   vehicles: VehicleEntity[];
+  tariffs: RouteTariffEntity[];
   trips: TripEntity[];
   reservations: ReservationEntity[];
   payments: PaymentEntity[];
@@ -294,6 +313,7 @@ export function createSeedStore(): SafarMemoryStore {
         plateNo: 'AA-3-48210',
         seatCapacity: 45,
         status: 'Active',
+        stationId: 'stn-mercato-01',
         registeredByOperatorId: 'op-mercato-01',
         createdAt: '2026-12-01T08:00:00.000Z',
       },
@@ -308,6 +328,7 @@ export function createSeedStore(): SafarMemoryStore {
         plateNo: 'AA-3-71904',
         seatCapacity: 45,
         status: 'Active',
+        stationId: 'stn-mercato-01',
         registeredByOperatorId: 'op-mercato-01',
         createdAt: '2026-12-02T09:15:00.000Z',
       },
@@ -322,6 +343,7 @@ export function createSeedStore(): SafarMemoryStore {
         plateNo: 'OR-3-77218',
         seatCapacity: 45,
         status: 'License Expired',
+        stationId: 'stn-mercato-01',
         registeredByOperatorId: 'op-mercato-01',
         createdAt: '2026-12-03T10:30:00.000Z',
       },
@@ -336,6 +358,8 @@ export function createSeedStore(): SafarMemoryStore {
         plateNo: 'OR-3-29011',
         seatCapacity: 32,
         status: 'Suspended',
+        suspendedReason: 'Pending license verification',
+        stationId: 'stn-adama-01',
         registeredByOperatorId: 'op-mercato-01',
         createdAt: '2026-12-04T11:00:00.000Z',
       },
@@ -386,6 +410,56 @@ export function createSeedStore(): SafarMemoryStore {
         driverName: 'Bekele Tulu',
         capabilityStatus: 'passed',
         lastInspection: '2026-12-20',
+      },
+    ],
+    tariffs: [
+      {
+        id: 'rte-add-hwa',
+        stationId: 'stn-mercato-01',
+        origin: 'Addis Ababa',
+        destination: 'Hawassa',
+        routeName: 'Addis–Hawassa',
+        stops: 3,
+        officialFareEtb: 650,
+        isActive: true,
+        lastUpdatedAt: '2026-12-20T08:00:00.000Z',
+        updatedByName: 'Mekdes Hailu',
+      },
+      {
+        id: 'rte-add-bjr',
+        stationId: 'stn-mercato-01',
+        origin: 'Addis Ababa',
+        destination: 'Bahir Dar',
+        routeName: 'Addis–Bahir Dar',
+        stops: 5,
+        officialFareEtb: 950,
+        isActive: true,
+        lastUpdatedAt: '2026-12-18T10:30:00.000Z',
+        updatedByName: 'Mekdes Hailu',
+      },
+      {
+        id: 'rte-add-ada',
+        stationId: 'stn-mercato-01',
+        origin: 'Addis Ababa',
+        destination: 'Adama',
+        routeName: 'Addis–Adama',
+        stops: 1,
+        officialFareEtb: 400,
+        isActive: true,
+        lastUpdatedAt: '2026-12-22T09:15:00.000Z',
+        updatedByName: 'Mekdes Hailu',
+      },
+      {
+        id: 'rte-ada-shs',
+        stationId: 'stn-adama-01',
+        origin: 'Adama',
+        destination: 'Shashemene',
+        routeName: 'Adama–Shashemene',
+        stops: 2,
+        officialFareEtb: 320,
+        isActive: true,
+        lastUpdatedAt: '2026-12-21T07:45:00.000Z',
+        updatedByName: 'Girma Tadesse',
       },
     ],
     trips: [
@@ -604,6 +678,7 @@ export function resetStoreForTests(): void {
   store.stationManagers = fresh.stationManagers;
   store.drivers = fresh.drivers;
   store.vehicles = fresh.vehicles;
+  store.tariffs = fresh.tariffs;
   store.trips = fresh.trips;
   store.reservations = fresh.reservations;
   store.payments = fresh.payments;

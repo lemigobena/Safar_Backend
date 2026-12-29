@@ -4,13 +4,18 @@ import { assertSameStation } from '../../middlewares/stationScope.middleware.js'
 import {
   appendAuditLog,
   store,
+  type RouteTariffEntity,
   type StationOperatorEntity,
 } from '../../store/memoryStore.js';
 import { AppError } from '../../utils/response.js';
 import type {
+  ChangeManagerPasswordInput,
   CreateOperatorInput,
+  CreateTariffInput,
   OperatorListQuery,
+  ResetOperatorPasswordInput,
   UpdateOperatorInput,
+  UpdateTariffInput,
 } from './station-managers.schema.js';
 
 export interface PublicOperator {
@@ -20,6 +25,7 @@ export interface PublicOperator {
   phone: string;
   assignedStationId: string;
   stationName: string;
+  preferredLanguage: 'EN' | 'AM' | 'AO';
   isActive: boolean;
   suspendedReason?: string;
 }
@@ -32,6 +38,7 @@ function toPublicOperator(op: StationOperatorEntity): PublicOperator {
     phone: op.phone,
     assignedStationId: op.assignedStationId,
     stationName: op.stationName,
+    preferredLanguage: op.preferredLanguage ?? 'EN',
     isActive: op.isActive,
     ...(op.suspendedReason ? { suspendedReason: op.suspendedReason } : {}),
   };
@@ -94,7 +101,7 @@ export function getStationManagerOverview(stationId: string) {
   let activeOperators = 0;
   let suspendedOperators = 0;
   for (const op of store.operators) {
-    if (op.assignedStationId !== stationId) continue;
+    if (op.assignedStationId !== stationId || op.isDeleted) continue;
     if (op.isActive) activeOperators += 1;
     else suspendedOperators += 1;
   }
@@ -146,7 +153,7 @@ export function listStationOperators(stationId: string, query: OperatorListQuery
 
   const items = store.operators
     .filter((op) => {
-      if (op.assignedStationId !== stationId) return false;
+      if (op.assignedStationId !== stationId || op.isDeleted) return false;
       if (status === 'active' && !op.isActive) return false;
       if (status === 'suspended' && op.isActive) return false;
       if (!q) return true;
@@ -182,6 +189,7 @@ export async function createStationOperator(
     passwordHash,
     assignedStationId: stationId,
     stationName: manager?.stationName ?? stationId,
+    preferredLanguage: input.preferredLanguage ?? 'EN',
     isActive: true,
   };
 
@@ -214,7 +222,7 @@ export function updateStationOperator(
   stationId: string,
   actorId: string
 ): PublicOperator {
-  const op = store.operators.find((item) => item.id === operatorId);
+  const op = store.operators.find((item) => item.id === operatorId && !item.isDeleted);
   if (!op) {
     throw new AppError(404, 'OPERATOR_NOT_FOUND', `Operator ${operatorId} not found`);
   }
@@ -224,12 +232,14 @@ export function updateStationOperator(
   const oldValue = {
     name: op.name,
     phone: op.phone,
+    preferredLanguage: op.preferredLanguage ?? 'EN',
     isActive: op.isActive,
     suspendedReason: op.suspendedReason ?? null,
   };
 
   if (input.name !== undefined) op.name = input.name;
   if (input.phone !== undefined) op.phone = input.phone;
+  if (input.preferredLanguage !== undefined) op.preferredLanguage = input.preferredLanguage;
 
   let action = 'OPERATOR_UPDATED';
   if (input.isActive !== undefined && input.isActive !== op.isActive) {
@@ -254,6 +264,7 @@ export function updateStationOperator(
     newValue: {
       name: op.name,
       phone: op.phone,
+      preferredLanguage: op.preferredLanguage ?? 'EN',
       isActive: op.isActive,
       suspendedReason: op.suspendedReason ?? null,
     },
@@ -265,11 +276,240 @@ export function updateStationOperator(
   return toPublicOperator(op);
 }
 
+export async function resetStationOperatorPassword(
+  operatorId: string,
+  input: ResetOperatorPasswordInput,
+  stationId: string,
+  actorId: string
+): Promise<{ id: string; resetAt: string }> {
+  const op = store.operators.find((item) => item.id === operatorId && !item.isDeleted);
+  if (!op) {
+    throw new AppError(404, 'OPERATOR_NOT_FOUND', `Operator ${operatorId} not found`);
+  }
+
+  assertSameStation(stationId, op.assignedStationId, 'station operator');
+
+  op.passwordHash = await bcrypt.hash(input.newPassword, 8);
+  const resetAt = new Date().toISOString();
+
+  appendAuditLog({
+    entityType: 'StationOperator',
+    entityId: op.id,
+    action: 'OPERATOR_PASSWORD_RESET',
+    stationId,
+    oldValue: null,
+    newValue: { email: op.email, resetAt },
+    actorId,
+    actorRole: 'STATION_MANAGER',
+    channel: 'StationManagerWeb',
+  });
+
+  return { id: op.id, resetAt };
+}
+
+export function removeStationOperator(
+  operatorId: string,
+  stationId: string,
+  actorId: string
+): { id: string; removed: true } {
+  const op = store.operators.find((item) => item.id === operatorId && !item.isDeleted);
+  if (!op) {
+    throw new AppError(404, 'OPERATOR_NOT_FOUND', `Operator ${operatorId} not found`);
+  }
+
+  assertSameStation(stationId, op.assignedStationId, 'station operator');
+
+  op.isActive = false;
+  op.isDeleted = true;
+  op.suspendedReason = 'Removed by Station Manager';
+
+  appendAuditLog({
+    entityType: 'StationOperator',
+    entityId: op.id,
+    action: 'OPERATOR_REMOVED',
+    stationId,
+    oldValue: { name: op.name, email: op.email, isActive: true },
+    newValue: { isActive: false, isDeleted: true },
+    actorId,
+    actorRole: 'STATION_MANAGER',
+    channel: 'StationManagerWeb',
+  });
+
+  return { id: op.id, removed: true };
+}
+
 export function listStationAuditLogs(stationId: string) {
   const items = store.auditLogs
     .filter((entry) => entry.stationId === stationId)
     .slice()
     .reverse();
   return { items, total: items.length };
+}
+
+export function listStationTariffs(stationId: string) {
+  const items = store.tariffs.filter((item) => item.stationId === stationId);
+  return { items, total: items.length };
+}
+
+export function createStationTariff(
+  input: CreateTariffInput,
+  stationId: string,
+  actorId: string,
+  actorName?: string,
+): RouteTariffEntity {
+  const destClean = input.destination.trim();
+  const destLower = destClean.toLowerCase();
+
+  if (
+    store.tariffs.some(
+      (item) => item.stationId === stationId && item.destination.toLowerCase() === destLower,
+    )
+  ) {
+    throw new AppError(409, 'TARIFF_EXISTS', `A tariff for ${destClean} already exists at this station`);
+  }
+
+  const manager = store.stationManagers.find((m) => m.assignedStationId === stationId);
+  const rawOrigin = manager?.stationName ?? stationId;
+  const origin =
+    (rawOrigin.split('—')[0] ?? rawOrigin)
+      .replace(/\s*Main Terminal$/i, '')
+      .replace(/\s*Terminal$/i, '')
+      .trim() || rawOrigin;
+  const shortOrigin = origin.replace(/\s+Ababa$/i, '');
+  const nowIso = new Date().toISOString();
+  const created: RouteTariffEntity = {
+    id: `rte-${randomUUID().slice(0, 8)}`,
+    stationId,
+    origin,
+    destination: destClean,
+    routeName: `${shortOrigin}–${destClean}`,
+    stops: input.stops,
+    officialFareEtb: Math.round(input.officialFareEtb * 100) / 100,
+    isActive: true,
+    lastUpdatedAt: nowIso,
+    updatedByName: actorName || manager?.name || 'Station Manager',
+  };
+
+  store.tariffs.unshift(created);
+
+  appendAuditLog({
+    entityType: 'Route',
+    entityId: created.id,
+    action: 'TARIFF_CREATED',
+    stationId,
+    oldValue: null,
+    newValue: {
+      origin: created.origin,
+      destination: created.destination,
+      stops: created.stops,
+      officialFareEtb: created.officialFareEtb,
+      updatedByName: created.updatedByName,
+      ...(input.reason ? { reason: input.reason } : {}),
+    },
+    actorId,
+    actorRole: 'STATION_MANAGER',
+    channel: 'StationManagerWeb',
+  });
+
+  return created;
+}
+
+export async function changeStationManagerPassword(
+  input: ChangeManagerPasswordInput,
+  stationId: string,
+  actorId: string,
+): Promise<{ id: string; updatedAt: string }> {
+  const manager = store.stationManagers.find(
+    (m) => m.id === actorId && m.assignedStationId === stationId,
+  );
+  if (!manager) {
+    throw new AppError(404, 'MANAGER_NOT_FOUND', 'Station manager account not found');
+  }
+
+  const valid = await bcrypt.compare(input.currentPassword, manager.passwordHash);
+  if (!valid) {
+    throw new AppError(401, 'INVALID_CURRENT_PASSWORD', 'Current password is incorrect');
+  }
+
+  manager.passwordHash = await bcrypt.hash(input.newPassword, 8);
+  const updatedAt = new Date().toISOString();
+
+  appendAuditLog({
+    entityType: 'StationManager',
+    entityId: manager.id,
+    action: 'MANAGER_PASSWORD_CHANGED',
+    stationId,
+    oldValue: null,
+    newValue: { email: manager.email, updatedAt },
+    actorId,
+    actorRole: 'STATION_MANAGER',
+    channel: 'StationManagerWeb',
+  });
+
+  return { id: manager.id, updatedAt };
+}
+
+export function updateStationTariff(
+  tariffId: string,
+  input: UpdateTariffInput,
+  stationId: string,
+  actorId: string,
+  actorName?: string,
+) {
+  const tariff = store.tariffs.find((item) => item.id === tariffId);
+  if (!tariff) {
+    throw new AppError(404, 'TARIFF_NOT_FOUND', `Route tariff ${tariffId} not found`);
+  }
+
+  assertSameStation(stationId, tariff.stationId, 'route tariff');
+
+  const oldValue = {
+    officialFareEtb: tariff.officialFareEtb,
+    stops: tariff.stops,
+    isActive: tariff.isActive,
+    lastUpdatedAt: tariff.lastUpdatedAt,
+    updatedByName: tariff.updatedByName,
+  };
+
+  let action = 'TARIFF_UPDATED';
+  if (input.officialFareEtb !== undefined) {
+    const nextFare = Math.round(input.officialFareEtb * 100) / 100;
+    tariff.officialFareEtb = nextFare;
+    for (const trip of store.trips) {
+      if (trip.stationId === stationId && trip.routeId === tariff.id) {
+        trip.fareEtb = nextFare;
+      }
+    }
+  }
+  if (input.stops !== undefined) tariff.stops = input.stops;
+  if (input.isActive !== undefined && input.isActive !== tariff.isActive) {
+    tariff.isActive = input.isActive;
+    action = input.isActive ? 'TARIFF_REACTIVATED' : 'TARIFF_DEACTIVATED';
+  }
+
+  tariff.lastUpdatedAt = new Date().toISOString();
+  const manager = store.stationManagers.find((m) => m.id === actorId);
+  tariff.updatedByName = actorName || manager?.name || 'Station Manager';
+
+  appendAuditLog({
+    entityType: 'Route',
+    entityId: tariff.id,
+    action,
+    stationId,
+    oldValue,
+    newValue: {
+      officialFareEtb: tariff.officialFareEtb,
+      stops: tariff.stops,
+      isActive: tariff.isActive,
+      lastUpdatedAt: tariff.lastUpdatedAt,
+      updatedByName: tariff.updatedByName,
+      ...(input.reason ? { reason: input.reason } : {}),
+    },
+    actorId,
+    actorRole: 'STATION_MANAGER',
+    channel: 'StationManagerWeb',
+  });
+
+  return tariff;
 }
 
