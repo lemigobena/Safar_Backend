@@ -61,6 +61,23 @@ export const verifyTicketQrSchema = z
   })
   .strict();
 
+export const TWO_HOUR_WINDOW_KEYS = [
+  '00-02',
+  '02-04',
+  '04-06',
+  '06-08',
+  '08-10',
+  '10-12',
+  '12-14',
+  '14-16',
+  '16-18',
+  '18-20',
+  '20-22',
+  '22-24',
+] as const;
+
+export const tripTimeWindowSchema = z.enum(TWO_HOUR_WINDOW_KEYS);
+
 export const createTripRequestSchema = z
   .object({
     routeId: z.string().uuid('routeId must be a valid UUID'),
@@ -71,6 +88,7 @@ export const createTripRequestSchema = z
         (val) => !Number.isNaN(Date.parse(val)),
         'requestedDate must be a valid ISO date (YYYY-MM-DD or ISO-8601 timestamp)',
       ),
+    timeWindow: tripTimeWindowSchema.optional(),
     seatsRequested: z.coerce
       .number()
       .int('seatsRequested must be an integer')
