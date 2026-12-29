@@ -1,12 +1,17 @@
 import type { RequestHandler } from 'express';
 import type { MobileMoneyProvider } from '../../adapters/mobileMoney.adapter.js';
 import { Errors, sendSuccess } from '../../utils/response.js';
-import type { InitiatePaymentInput, TxRefParams } from './payments.schema.js';
+import type {
+  InitiatePaymentInput,
+  SimulatePaymentConfirmInput,
+  TxRefParams,
+} from './payments.schema.js';
 import {
   getPassengerRefunds,
   getPaymentStatusForPassenger,
   initiatePassengerPayment,
   processMobileMoneyWebhook,
+  simulatePassengerPaymentConfirm,
 } from './payments.service.js';
 
 function readWebhookSignature(headers: Record<string, unknown>): string | undefined {
@@ -50,6 +55,16 @@ export const getRefundsHandler: RequestHandler = async (req, res) => {
   }
   const refunds = await getPassengerRefunds(req.user.id);
   sendSuccess(res, refunds, 200);
+};
+
+export const simulatePaymentConfirmHandler: RequestHandler = async (req, res) => {
+  if (!req.user) {
+    throw Errors.unauthorized();
+  }
+  const { txRef } = (req.validated?.params ?? req.params) as TxRefParams;
+  const input = (req.validated?.body ?? req.body) as SimulatePaymentConfirmInput;
+  const result = await simulatePassengerPaymentConfirm(txRef, req.user.id, input);
+  sendSuccess(res, result, 200);
 };
 
 function makeWebhookHandler(provider: MobileMoneyProvider): RequestHandler {
