@@ -1,5 +1,13 @@
 import bcrypt from 'bcryptjs';
 import { db } from '../../config/db.js';
+import {
+  addDaysToEthiopianDate,
+  ethiopianDateHourToInstant,
+  getEthiopianDate,
+  getEthiopianHour,
+  getEthiopianWindowSlot,
+  isValidEthiopianDate,
+} from '../../utils/ethiopianTime.js';
 import { signAccessToken, signQrTicket, verifyQrTicket } from '../../utils/jwt.js';
 import type { SignedQrResult } from '../../utils/jwt.js';
 import { decimalToNumber, Errors } from '../../utils/response.js';
@@ -12,6 +20,8 @@ import type {
   RegisterPassengerInput,
   UpdatePassengerProfileInput,
 } from './passengers.schema.js';
+
+export const MAX_TRIP_REQUEST_DAYS_AHEAD = 2;
 
 const BOOKABLE_TRIP_STATUSES = new Set(['Announced', 'Boarding', 'Delayed']);
 
@@ -479,23 +489,63 @@ export async function createPassengerTripRequest(
   passengerId: string,
   input: CreateTripRequestInput,
 ) {
-  const parsedDate = new Date(
-    /^\d{4}-\d{2}-\d{2}$/.test(input.requestedDate)
-      ? `${input.requestedDate}T00:00:00.000Z`
-      : input.requestedDate,
-  );
+  const now = new Date();
+  const isBareDate = /^\d{4}-\d{2}-\d{2}$/.test(input.requestedDate);
+  let targetDateEat: string;
+  let windowStartHour: number;
 
-  if (Number.isNaN(parsedDate.getTime())) {
-    throw Errors.badRequest('INVALID_REQUEST_DATE', 'requestedDate is invalid');
+  if (isBareDate) {
+    if (!isValidEthiopianDate(input.requestedDate)) {
+      throw Errors.badRequest('INVALID_REQUEST_DATE', 'requestedDate is invalid');
+    }
+    targetDateEat = input.requestedDate;
+    windowStartHour = input.timeWindow ? Number(input.timeWindow.slice(0, 2)) : 0;
+  } else {
+    const parsedInstant = new Date(input.requestedDate);
+    if (Number.isNaN(parsedInstant.getTime())) {
+      throw Errors.badRequest('INVALID_REQUEST_DATE', 'requestedDate is invalid');
+    }
+    targetDateEat = getEthiopianDate(parsedInstant);
+    windowStartHour = input.timeWindow
+      ? Number(input.timeWindow.slice(0, 2))
+      : Math.floor(getEthiopianHour(parsedInstant) / 2) * 2;
   }
 
-  const startOfTodayUtc = new Date();
-  startOfTodayUtc.setUTCHours(0, 0, 0, 0);
-  if (parsedDate.getTime() < startOfTodayUtc.getTime()) {
+  const todayEat = getEthiopianDate(now);
+  const maxDateEat = addDaysToEthiopianDate(todayEat, MAX_TRIP_REQUEST_DAYS_AHEAD);
+
+  if (targetDateEat < todayEat) {
     throw Errors.badRequest(
       'INVALID_REQUEST_DATE',
       'requestedDate cannot be in the past',
     );
+  }
+
+  if (targetDateEat > maxDateEat) {
+    throw Errors.badRequest(
+      'INVALID_REQUEST_DATE',
+      `Trip requests can only be made up to ${MAX_TRIP_REQUEST_DAYS_AHEAD} days in advance`,
+      { todayEat, maxDateEat, maxDaysAhead: MAX_TRIP_REQUEST_DAYS_AHEAD },
+    );
+  }
+
+  const parsedDate = ethiopianDateHourToInstant(targetDateEat, windowStartHour, 0);
+  const timeWindow = getEthiopianWindowSlot(parsedDate);
+
+  if (input.timeWindow) {
+    const windowEndHour = windowStartHour + 2;
+    const windowEnd =
+      windowEndHour === 24
+        ? ethiopianDateHourToInstant(addDaysToEthiopianDate(targetDateEat, 1), 0, 0)
+        : ethiopianDateHourToInstant(targetDateEat, windowEndHour, 0);
+
+    if (windowEnd.getTime() <= now.getTime()) {
+      throw Errors.badRequest(
+        'INVALID_TIME_WINDOW',
+        'Selected 2-hour time window has already passed for today',
+        { requestedDate: targetDateEat, timeWindow: timeWindow.key },
+      );
+    }
   }
 
   return db.transaction(async (tx) => {
@@ -528,6 +578,8 @@ export async function createPassengerTripRequest(
         newValue: {
           routeId: route.id,
           requestedDate: parsedDate.toISOString(),
+          requestedDateEat: targetDateEat,
+          timeWindow: timeWindow.key,
           seatsRequested: created.seatsRequested,
           channel: created.channel,
         },
@@ -546,6 +598,8 @@ export async function createPassengerTripRequest(
       destination: route.destinationStation?.city ?? '',
       fareEtb: decimalToNumber(route.officialFare),
       requestedDate: created.requestedDate.toISOString(),
+      requestedDateEat: targetDateEat,
+      timeWindow,
       seatsRequested: created.seatsRequested,
       channel: created.channel,
       status: 'Pending' as const,
@@ -570,6 +624,8 @@ export async function listPassengerTripRequests(passengerId: string) {
     destination: req.route?.destinationStation?.city ?? '',
     fareEtb: req.route ? decimalToNumber(req.route.officialFare) : 0,
     requestedDate: req.requestedDate.toISOString(),
+    requestedDateEat: getEthiopianDate(req.requestedDate),
+    timeWindow: getEthiopianWindowSlot(req.requestedDate),
     seatsRequested: req.seatsRequested,
     channel: req.channel,
     status: 'Pending' as const,
