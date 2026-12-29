@@ -813,12 +813,17 @@ describe('API-160 Integration Tests', () => {
     assert.equal(routesRes.status, 200);
     assert.ok(routesRes.body.data.some((r: any) => r.id === createdIds.routeId));
 
+    const todayEat = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const tomorrowDate = new Date(Date.now() + (24 + 3) * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const tooFarDate = new Date(Date.now() + (3 * 24 + 3) * 60 * 60 * 1000).toISOString().slice(0, 10);
+
     const staffReq = await api('/api/passengers/trip-requests', {
       method: 'POST',
       token: createdIds.staffToken,
       body: {
         routeId: createdIds.routeId,
-        requestedDate: '2027-01-15',
+        requestedDate: tomorrowDate,
+        timeWindow: '08-10',
         seatsRequested: 2,
       },
     });
@@ -836,12 +841,26 @@ describe('API-160 Integration Tests', () => {
     assert.equal(pastReq.status, 400);
     assert.equal(pastReq.body.error?.code, 'INVALID_REQUEST_DATE');
 
+    const tooFarReq = await api('/api/passengers/trip-requests', {
+      method: 'POST',
+      token: createdIds.passengerAToken,
+      body: {
+        routeId: createdIds.routeId,
+        requestedDate: tooFarDate,
+        timeWindow: '08-10',
+        seatsRequested: 1,
+      },
+    });
+    assert.equal(tooFarReq.status, 400);
+    assert.equal(tooFarReq.body.error?.code, 'INVALID_REQUEST_DATE');
+
     const createdReq = await api('/api/passengers/trip-requests', {
       method: 'POST',
       token: createdIds.passengerAToken,
       body: {
         routeId: createdIds.routeId,
-        requestedDate: '2027-01-15',
+        requestedDate: tomorrowDate,
+        timeWindow: '08-10',
         seatsRequested: 2,
         channel: 'Mobile',
       },
@@ -849,12 +868,17 @@ describe('API-160 Integration Tests', () => {
     assert.equal(createdReq.status, 201);
     assert.equal(createdReq.body.data.status, 'Pending');
     assert.equal(createdReq.body.data.seatsRequested, 2);
+    assert.equal(createdReq.body.data.requestedDateEat, tomorrowDate);
+    assert.equal(createdReq.body.data.timeWindow?.key, '08-10');
+    assert.ok(todayEat <= tomorrowDate);
 
     const listMine = await api('/api/passengers/trip-requests', {
       token: createdIds.passengerAToken,
     });
     assert.equal(listMine.status, 200);
-    assert.ok(listMine.body.data.some((r: any) => r.id === createdReq.body.data.id));
+    const foundMine = listMine.body.data.find((r: any) => r.id === createdReq.body.data.id);
+    assert.ok(foundMine);
+    assert.equal(foundMine.timeWindow?.key, '08-10');
 
     const refundsB = await api('/api/payments/refunds', {
       token: createdIds.passengerBToken,
