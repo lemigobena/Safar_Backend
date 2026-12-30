@@ -11,6 +11,7 @@ import auditRoutes from './modules/audit/audit.routes.js';
 import authRoutes from './modules/auth/auth.routes.js';
 import developersRoutes from './modules/developers/developers.routes.js';
 import driversRoutes from './modules/drivers/drivers.routes.js';
+import { federalManagersRouter } from './modules/federal-managers/federal-managers.routes.js';
 import passengersRoutes from './modules/passengers/passengers.routes.js';
 import paymentsRoutes from './modules/payments/payments.routes.js';
 import { regionalManagersRouter } from './modules/regional-managers/regional-managers.routes.js';
@@ -86,6 +87,7 @@ export function createApp() {
   app.use('/api/payments', paymentsRoutes);
   app.use('/api/ussd', ussdRoutes);
   app.use('/api/vehicles', vehiclesRoutes);
+  app.use('/api/federal-managers', federalManagersRouter);
   app.use('/api/regional-managers', regionalManagersRouter);
   app.use('/api/station-managers', stationManagersRouter);
   app.use('/api/station-operators', stationOperatorsRouter);
