@@ -10,6 +10,7 @@ export interface AuthenticatedUser {
   phone: string;
   email?: string | undefined;
   stationId?: string | undefined;
+  regionId?: string | undefined;
   preferredLang: LanguageCode;
   name: string;
 }
@@ -69,6 +70,41 @@ async function resolveAuthenticatedUser(claims: AccessTokenPayload): Promise<Acc
     };
   }
 
+  if (claims.role === 'FEDERAL_MANAGER') {
+    const fm = await db.orm.public.FederalManager.where({ id: claims.sub }).first();
+    if (!fm) return { status: 'missing' };
+    if (!fm.isActive) return { status: 'disabled' };
+    return {
+      status: 'ok',
+      user: {
+        id: fm.id,
+        role: 'FEDERAL_MANAGER',
+        phone: fm.phone,
+        email: fm.email,
+        preferredLang: fm.preferredLang,
+        name: fm.name,
+      },
+    };
+  }
+
+  if (claims.role === 'REGIONAL_MANAGER') {
+    const rm = await db.orm.public.RegionalManager.where({ id: claims.sub }).first();
+    if (!rm) return { status: 'missing' };
+    if (!rm.isActive) return { status: 'disabled' };
+    return {
+      status: 'ok',
+      user: {
+        id: rm.id,
+        role: 'REGIONAL_MANAGER',
+        phone: rm.phone,
+        email: rm.email,
+        regionId: rm.regionId,
+        preferredLang: rm.preferredLang,
+        name: rm.name,
+      },
+    };
+  }
+
   return {
     status: 'ok',
     user: {
@@ -77,6 +113,7 @@ async function resolveAuthenticatedUser(claims: AccessTokenPayload): Promise<Acc
       phone: claims.phone ?? '',
       ...(claims.email !== undefined ? { email: claims.email } : {}),
       ...(claims.stationId !== undefined ? { stationId: claims.stationId } : {}),
+      ...(claims.regionId !== undefined ? { regionId: claims.regionId } : {}),
       preferredLang: claims.preferredLang ?? 'EN',
       name: claims.name,
     },

@@ -7,16 +7,20 @@ import {
   changePinHandler,
   developerLoginHandler,
   driverLoginHandler,
+  federalLoginHandler,
   loginHandler,
   logoutHandler,
   meHandler,
+  regionalLoginHandler,
   updateLanguageHandler,
 } from './auth.controller.js';
 import {
   changePinSchema,
   developerLoginSchema,
+  federalLoginSchema,
   loginSchema,
   phoneLoginSchema,
+  regionalLoginSchema,
   updateLanguageSchema,
 } from './auth.schema.js';
 
@@ -29,6 +33,18 @@ router.post(
   authRateLimiter,
   validate({ body: developerLoginSchema }),
   developerLoginHandler,
+);
+router.post(
+  '/federal/login',
+  authRateLimiter,
+  validate({ body: federalLoginSchema }),
+  federalLoginHandler,
+);
+router.post(
+  '/regional/login',
+  loginRateLimit,
+  validate({ body: regionalLoginSchema }),
+  regionalLoginHandler,
 );
 router.post(
   '/driver/change-pin',
