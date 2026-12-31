@@ -1,12 +1,12 @@
-import type { Request, Response } from 'express';
+import type { RequestHandler } from 'express';
 import { sendSuccess } from '../../utils/response.js';
 import type { StationReportQuery } from './reports.schema.js';
 import { formatStationReportCsv, getStationReport } from './reports.service.js';
 
-export function getStationReportHandler(req: Request, res: Response): void {
+export const getStationReportHandler: RequestHandler = async (req, res) => {
   const stationId = req.user!.stationId!;
-  const query = req.query as StationReportQuery;
-  const report = getStationReport(stationId, query);
+  const query = req.validated!.query as StationReportQuery;
+  const report = await getStationReport(stationId, query);
 
   if (query.format === 'csv') {
     const csv = formatStationReportCsv(report.rows);
@@ -18,5 +18,5 @@ export function getStationReportHandler(req: Request, res: Response): void {
   }
 
   sendSuccess(res, report);
-}
+};
 

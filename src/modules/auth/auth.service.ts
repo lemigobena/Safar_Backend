@@ -3,8 +3,7 @@ import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import { signAccessToken } from '../../utils/jwt.js';
 import type { LanguageCode, UserRole } from '../../utils/jwt.js';
-import { AppError, Errors } from '../../utils/response.js';
-import { store } from '../../store/memoryStore.js';
+import { Errors, normalizeEthiopianPhone } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
 import type {
   ChangePinInput,
@@ -184,8 +183,8 @@ const DUMMY_PASSWORD_HASH =
 
 async function verifyAccountWithLockout<T extends AuthAccountRecord>(params: {
   account: T | null;
-  role: 'DRIVER' | 'PASSENGER' | 'DEVELOPER' | 'REGIONAL_MANAGER' | 'FEDERAL_MANAGER';
-  entityType: 'Driver' | 'Passenger' | 'Developer' | 'RegionalManager' | 'FederalManager';
+  role: 'DRIVER' | 'PASSENGER' | 'DEVELOPER' | 'REGIONAL_MANAGER' | 'FEDERAL_MANAGER' | 'STATION_MANAGER' | 'STATION_OPERATOR';
+  entityType: 'Driver' | 'Passenger' | 'Developer' | 'RegionalManager' | 'FederalManager' | 'StationManager' | 'StationOperator';
   password: string;
   channel: string;
   invalidMessage: string;
@@ -705,79 +704,59 @@ export async function changeDriverPin(driverId: string, input: ChangePinInput): 
   await audit('DRIVER_PIN_CHANGED', { channel: input.channel });
 }
 
+/** One sign-in for both station roles, by email or phone. */
 export async function loginStationOperator(input: StationLoginInput) {
-  const id = input.identifier.trim().toLowerCase();
+  const identifier = input.identifier.trim();
+  const key = identifier.includes('@')
+    ? { email: identifier.toLowerCase() }
+    : { phone: normalizeEthiopianPhone(identifier) };
+  const shared = {
+    password: input.password,
+    channel: 'Web',
+    invalidMessage: 'Invalid phone/email or password',
+  };
 
-  const manager = store.stationManagers.find(
-    (item) => item.email.toLowerCase() === id || item.phone.toLowerCase() === id,
-  );
+  const manager = await db.orm.public.StationManager.where(key).first();
   if (manager) {
-    const valid = await bcrypt.compare(input.password, manager.passwordHash);
-    if (!valid) {
-      throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid phone/email or password');
-    }
-
-    const token = signAccessToken({
-      sub: manager.id,
+    await verifyAccountWithLockout({
+      ...shared,
+      account: manager,
       role: 'STATION_MANAGER',
-      name: manager.name,
-      email: manager.email,
-      phone: manager.phone,
-      stationId: manager.assignedStationId,
-    });
-
-    return {
-      token,
-      user: {
-        id: manager.id,
-        name: manager.name,
-        email: manager.email,
-        phone: manager.phone,
-        role: 'STATION_MANAGER' as const,
-        stationId: manager.assignedStationId,
-        stationName: manager.stationName,
+      entityType: 'StationManager',
+      loginAuditExtra: { stationId: manager.stationId },
+      updateAttemptState: async (id, patch) => {
+        await db.orm.public.StationManager.where({ id }).update(patch);
       },
-    };
+    });
+    return stationSession(manager, 'STATION_MANAGER', manager.stationId);
   }
 
-  const op = store.operators.find(
-    (item) =>
-      !item.isDeleted &&
-      (item.email.toLowerCase() === id || item.phone.toLowerCase() === id),
-  );
-
-  if (!op) {
-    throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid phone/email or password');
+  const operator = await db.orm.public.StationOperator.where({ ...key, isDeleted: false }).first();
+  if (operator && !operator.isActive) {
+    throw Errors.forbidden('ACCOUNT_SUSPENDED', 'This operator account is currently suspended');
   }
-
-  if (!op.isActive) {
-    throw new AppError(403, 'ACCOUNT_SUSPENDED', 'This operator account is currently suspended');
-  }
-
-  const valid = await bcrypt.compare(input.password, op.passwordHash);
-  if (!valid) {
-    throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid phone/email or password');
-  }
-
-  const token = signAccessToken({
-    sub: op.id,
+  const verified = await verifyAccountWithLockout({
+    ...shared,
+    account: operator,
     role: 'STATION_OPERATOR',
-    name: op.name,
-    email: op.email,
-    phone: op.phone,
-    stationId: op.assignedStationId,
-  });
-
-  return {
-    token,
-    user: {
-      id: op.id,
-      name: op.name,
-      email: op.email,
-      phone: op.phone,
-      role: 'STATION_OPERATOR' as const,
-      stationId: op.assignedStationId,
-      stationName: op.stationName,
+    entityType: 'StationOperator',
+    loginAuditExtra: operator ? { stationId: operator.assignedStationId } : undefined,
+    updateAttemptState: async (id, patch) => {
+      await db.orm.public.StationOperator.where({ id }).update(patch);
     },
+  });
+  return stationSession(verified, 'STATION_OPERATOR', verified.assignedStationId);
+}
+
+async function stationSession(
+  account: { id: string; name: string; email: string; phone: string; preferredLang: LanguageCode },
+  role: 'STATION_MANAGER' | 'STATION_OPERATOR',
+  stationId: string,
+) {
+  const { id, name, email, phone, preferredLang } = account;
+  const station = await db.orm.public.Station.where({ id: stationId }).first();
+  return {
+    token: signAccessToken({ sub: id, role, name, email, phone, stationId, preferredLang }),
+    user: { id, name, email, phone, role, stationId, stationName: station?.name ?? '' },
   };
 }

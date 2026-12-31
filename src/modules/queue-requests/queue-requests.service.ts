@@ -277,34 +277,13 @@ export async function cancelQueueRequest(
   return getView(id, now);
 }
 
-/**
- * The operator's database account. Station sign-in still issues ids from the in-memory
- * store, so an unknown id falls back to the email of the same signed token.
- */
-async function resolveOperator(user: AuthenticatedUser) {
-  const byId = await db.orm.public.StationOperator.where({ id: user.id }).first();
-  const operator =
-    byId ??
-    (user.email
-      ? await db.orm.public.StationOperator.where({ email: user.email }).first()
-      : null);
-  if (!operator || !operator.isActive) {
-    throw Errors.forbidden(
-      'OPERATOR_NOT_REGISTERED',
-      'No active Station Operator account was found for this sign-in',
-    );
-  }
-  return operator;
-}
-
 export async function listStationQueueRequests(
   user: AuthenticatedUser,
   query: QueueRequestListQuery = {},
 ): Promise<StationQueueRequestView[]> {
   const now = new Date();
-  const operator = await resolveOperator(user);
   const rows = await loadRequests()
-    .where({ stationId: operator.assignedStationId })
+    .where({ stationId: user.stationId! })
     .orderBy([(q) => q.createdAt.desc(), (q) => q.id.asc()])
     .limit(MAX_LISTED)
     .all();
@@ -362,12 +341,11 @@ export async function decideQueueRequest(
   input: DecideQueueRequestInput,
 ) {
   const now = new Date();
-  const operator = await resolveOperator(user);
   const request = await loadRequests().where({ id }).first();
   if (!request || !request.driver) {
     throw requestNotFound();
   }
-  if (request.stationId !== operator.assignedStationId) {
+  if (request.stationId !== user.stationId!) {
     throw Errors.forbidden(
       'STATION_SCOPE_VIOLATION',
       'This request belongs to another departure station',
@@ -399,7 +377,7 @@ export async function decideQueueRequest(
     const reason = input.decision === 'Rejected' ? input.reason : null;
     await tx.orm.public.QueueRequest.where({ id }).update({
       status: input.decision,
-      decidedByOperatorId: operator.id,
+      decidedByOperatorId: user.id,
       decidedAt: now,
       rejectionReason: reason,
       tripId: created?.id ?? null,
@@ -412,7 +390,7 @@ export async function decideQueueRequest(
         action: approve ? 'QUEUE_REQUEST_APPROVED' : 'QUEUE_REQUEST_REJECTED',
         oldValue: { status: 'Pending' },
         newValue: { status: input.decision, reason, tripId: created?.id ?? null },
-        actorId: operator.id,
+        actorId: user.id,
         actorRole: 'STATION_OPERATOR',
         channel: 'Web',
       },

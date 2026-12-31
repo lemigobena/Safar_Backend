@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'097553f3906cd3741c396948ece4029e45fa6815b6b5351492bc71d1b9048d89'>;
+  StorageHashBase<'2dde130dbd58e5ac233f405b9141eced41a8d5941a9c4a5bfca49416bd612e56'>;
 export type ExecutionHash =
   ExecutionHashBase<'14362c2b1462d5e1bc831d6a29c65b8eb93049d9e6a401acf4b366d04f36021b'>;
 export type ProfileHash =
@@ -639,11 +639,16 @@ export namespace Models {
   };
   export type public_DriverSettlement = {
     amount: FieldOutputTypes['public']['DriverSettlement']['amount'];
+    commissionAmount: FieldOutputTypes['public']['DriverSettlement']['commissionAmount'];
     driverId: FieldOutputTypes['public']['DriverSettlement']['driverId'];
+    gateLevyAmount: FieldOutputTypes['public']['DriverSettlement']['gateLevyAmount'];
+    grossAmount: FieldOutputTypes['public']['DriverSettlement']['grossAmount'];
     id: FieldOutputTypes['public']['DriverSettlement']['id'];
+    method: FieldOutputTypes['public']['DriverSettlement']['method'];
     operatorId: FieldOutputTypes['public']['DriverSettlement']['operatorId'];
     settledAt: FieldOutputTypes['public']['DriverSettlement']['settledAt'];
     tripId: FieldOutputTypes['public']['DriverSettlement']['tripId'];
+    voucherNo: FieldOutputTypes['public']['DriverSettlement']['voucherNo'];
     driver: public_Driver;
     operator: public_StationOperator;
     trip: public_Trip;
@@ -848,12 +853,14 @@ export namespace Models {
     failedAttempts: FieldOutputTypes['public']['StationOperator']['failedAttempts'];
     id: FieldOutputTypes['public']['StationOperator']['id'];
     isActive: FieldOutputTypes['public']['StationOperator']['isActive'];
+    isDeleted: FieldOutputTypes['public']['StationOperator']['isDeleted'];
     lockedUntil: FieldOutputTypes['public']['StationOperator']['lockedUntil'];
     name: FieldOutputTypes['public']['StationOperator']['name'];
     passwordHash: FieldOutputTypes['public']['StationOperator']['passwordHash'];
     phone: FieldOutputTypes['public']['StationOperator']['phone'];
     preferredLang: FieldOutputTypes['public']['StationOperator']['preferredLang'];
     registeredByManagerId: FieldOutputTypes['public']['StationOperator']['registeredByManagerId'];
+    suspendedReason: FieldOutputTypes['public']['StationOperator']['suspendedReason'];
     updatedAt: FieldOutputTypes['public']['StationOperator']['updatedAt'];
     approvals: public_Approval[];
     assignedStation: public_Station;
@@ -939,6 +946,7 @@ export namespace Models {
     createdAt: FieldOutputTypes['public']['Vehicle']['createdAt'];
     driverId: FieldOutputTypes['public']['Vehicle']['driverId'];
     id: FieldOutputTypes['public']['Vehicle']['id'];
+    inspectionNotes: FieldOutputTypes['public']['Vehicle']['inspectionNotes'];
     lastInspectionAt: FieldOutputTypes['public']['Vehicle']['lastInspectionAt'];
     permitExpiry: FieldOutputTypes['public']['Vehicle']['permitExpiry'];
     plateNo: FieldOutputTypes['public']['Vehicle']['plateNo'];
@@ -1432,16 +1440,40 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly commissionAmount: {
+                  readonly dataType: 'pg/numeric';
+                  readonly codecId: 'pg/numeric@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly driverId: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly gateLevyAmount: {
+                  readonly dataType: 'pg/numeric';
+                  readonly codecId: 'pg/numeric@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly grossAmount: {
+                  readonly dataType: 'pg/numeric';
+                  readonly codecId: 'pg/numeric@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly id: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly method: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly operatorId: {
@@ -1464,9 +1496,15 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly voucherNo: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
               };
               primaryKey: { readonly columns: readonly ['id'] };
-              uniques: readonly [];
+              uniques: readonly [{ readonly columns: readonly ['voucherNo'] }];
               indexes: readonly [
                 {
                   readonly name: 'DriverSettlement_driverId_idx_8eed3317';
@@ -2786,6 +2824,16 @@ type ContractBase = Omit<
                   };
                   readonly many: false;
                 };
+                readonly isDeleted: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
                 readonly lockedUntil: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
@@ -2825,6 +2873,12 @@ type ContractBase = Omit<
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly suspendedReason: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly updatedAt: {
@@ -3299,6 +3353,12 @@ type ContractBase = Omit<
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly inspectionNotes: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly lastInspectionAt: {
@@ -3925,12 +3985,28 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/numeric@1' };
               };
+              readonly commissionAmount: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/numeric@1' };
+              };
               readonly driverId: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly gateLevyAmount: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/numeric@1' };
+              };
+              readonly grossAmount: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/numeric@1' };
+              };
               readonly id: {
                 readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly method: {
+                readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly operatorId: {
@@ -3947,6 +4023,10 @@ type ContractBase = Omit<
               };
               readonly tripId: {
                 readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly voucherNo: {
+                readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
             };
@@ -3990,11 +4070,16 @@ type ContractBase = Omit<
               readonly namespaceId: 'public';
               readonly fields: {
                 readonly amount: { readonly column: 'amount' };
+                readonly commissionAmount: { readonly column: 'commissionAmount' };
                 readonly driverId: { readonly column: 'driverId' };
+                readonly gateLevyAmount: { readonly column: 'gateLevyAmount' };
+                readonly grossAmount: { readonly column: 'grossAmount' };
                 readonly id: { readonly column: 'id' };
+                readonly method: { readonly column: 'method' };
                 readonly operatorId: { readonly column: 'operatorId' };
                 readonly settledAt: { readonly column: 'settledAt' };
                 readonly tripId: { readonly column: 'tripId' };
+                readonly voucherNo: { readonly column: 'voucherNo' };
               };
             };
           };
@@ -5229,6 +5314,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
               };
+              readonly isDeleted: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
               readonly lockedUntil: {
                 readonly nullable: true;
                 readonly type: {
@@ -5255,6 +5344,10 @@ type ContractBase = Omit<
               };
               readonly registeredByManagerId: {
                 readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly suspendedReason: {
+                readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly updatedAt: {
@@ -5357,12 +5450,14 @@ type ContractBase = Omit<
                 readonly failedAttempts: { readonly column: 'failedAttempts' };
                 readonly id: { readonly column: 'id' };
                 readonly isActive: { readonly column: 'isActive' };
+                readonly isDeleted: { readonly column: 'isDeleted' };
                 readonly lockedUntil: { readonly column: 'lockedUntil' };
                 readonly name: { readonly column: 'name' };
                 readonly passwordHash: { readonly column: 'passwordHash' };
                 readonly phone: { readonly column: 'phone' };
                 readonly preferredLang: { readonly column: 'preferredLang' };
                 readonly registeredByManagerId: { readonly column: 'registeredByManagerId' };
+                readonly suspendedReason: { readonly column: 'suspendedReason' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
               };
             };
@@ -5772,6 +5867,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly inspectionNotes: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly lastInspectionAt: {
                 readonly nullable: true;
                 readonly type: {
@@ -5858,6 +5957,7 @@ type ContractBase = Omit<
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly driverId: { readonly column: 'driverId' };
                 readonly id: { readonly column: 'id' };
+                readonly inspectionNotes: { readonly column: 'inspectionNotes' };
                 readonly lastInspectionAt: { readonly column: 'lastInspectionAt' };
                 readonly permitExpiry: { readonly column: 'permitExpiry' };
                 readonly plateNo: { readonly column: 'plateNo' };

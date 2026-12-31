@@ -1,4 +1,4 @@
-import type { Request, Response } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import { Errors, sendSuccess } from '../../utils/response.js';
 import { notifyFifoDemandForApprovedTrip } from '../notifications/demandNotifications.service.js';
 import type {
@@ -13,16 +13,14 @@ import {
   listFlaggedDepartures,
 } from './approvals.service.js';
 
-export function createApprovalHandler(req: Request, res: Response): void {
-  const operatorId = req.user?.id ?? 'op-mercato-01';
-  const approval = decideApproval(req.body as CreateApprovalInput, operatorId);
+export const createApprovalHandler: RequestHandler = async (req, res) => {
+  const approval = await decideApproval(req.body as CreateApprovalInput, req.user!);
   sendSuccess(res, approval, 201, `Departure ${approval.decision.toLowerCase()}`);
-}
+};
 
-export function getApprovalHandler(req: Request, res: Response): void {
-  const approval = getApprovalByTripId(String(req.params['tripId'] ?? ''));
-  sendSuccess(res, approval);
-}
+export const getApprovalHandler: RequestHandler = async (req, res) => {
+  sendSuccess(res, await getApprovalByTripId(String(req.params['tripId'] ?? ''), req.user!.stationId));
+};
 
 export async function notifyDemandHandler(req: Request, res: Response): Promise<void> {
   if (!req.user) {
@@ -36,23 +34,11 @@ export async function notifyDemandHandler(req: Request, res: Response): Promise<
   sendSuccess(res, result, 200);
 }
 
-export function listFlaggedHandler(req: Request, res: Response): void {
-  const stationId = req.user!.stationId!;
-  const data = listFlaggedDepartures(stationId, req.query as FlaggedListQuery);
-  sendSuccess(res, data);
-}
+export const listFlaggedHandler: RequestHandler = async (req, res) => {
+  sendSuccess(res, await listFlaggedDepartures(req.user!.stationId!, req.validated!.query as FlaggedListQuery));
+};
 
-export function correctFlagHandler(req: Request, res: Response): void {
-  const stationId = req.user!.stationId!;
-  const actorId = req.user!.id;
-  const actorName = req.user!.name;
-  const tripId = req.params['id'] as string;
-  const data = correctFlaggedDeparture(
-    tripId,
-    req.body as CorrectFlagInput,
-    stationId,
-    actorId,
-    actorName
-  );
+export const correctFlagHandler: RequestHandler = async (req, res) => {
+  const data = await correctFlaggedDeparture(String(req.params['id']), req.body as CorrectFlagInput, req.user!);
   sendSuccess(res, data, 201, `Flagged departure ${data.outcome}`);
-}
+};

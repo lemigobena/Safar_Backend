@@ -44,6 +44,8 @@ async function requestJson(
 function subjectFor(role: UserRole): string {
   if (role === 'DRIVER') return fixtures.driverId;
   if (role === 'PASSENGER') return fixtures.passengerId;
+  if (role === 'STATION_OPERATOR') return fixtures.operatorId;
+  if (role === 'STATION_MANAGER') return fixtures.stnMgrId;
   if (role === 'REGIONAL_MANAGER') return fixtures.regMgrId;
   if (role === 'FEDERAL_MANAGER') return fixtures.fedMgrId;
   return '11111111-1111-4111-8111-111111111111';

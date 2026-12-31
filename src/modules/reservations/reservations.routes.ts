@@ -57,7 +57,7 @@ router.get(
 router.post(
   '/',
   authenticate,
-  requireRoles('STATION_OPERATOR', 'PASSENGER'),
+  requireRoles('STATION_OPERATOR'),
   validate({ body: holdSeatsSchema }),
   holdSeatsHandler,
 );

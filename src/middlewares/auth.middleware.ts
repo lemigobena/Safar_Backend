@@ -70,6 +70,33 @@ async function resolveAuthenticatedUser(claims: AccessTokenPayload): Promise<Acc
     };
   }
 
+  if (claims.role === 'STATION_MANAGER' || claims.role === 'STATION_OPERATOR') {
+    const manager =
+      claims.role === 'STATION_MANAGER'
+        ? await db.orm.public.StationManager.where({ id: claims.sub }).first()
+        : null;
+    const operator =
+      claims.role === 'STATION_OPERATOR'
+        ? await db.orm.public.StationOperator.where({ id: claims.sub, isDeleted: false }).first()
+        : null;
+    const account = manager ?? operator;
+    if (!account) return { status: 'missing' };
+    if (!account.isActive) return { status: 'disabled' };
+    return {
+      status: 'ok',
+      user: {
+        id: account.id,
+        role: claims.role,
+        phone: account.phone,
+        email: account.email,
+        // From the database, so moving someone to another station takes effect at once.
+        stationId: manager ? manager.stationId : operator!.assignedStationId,
+        preferredLang: account.preferredLang,
+        name: account.name,
+      },
+    };
+  }
+
   if (claims.role === 'FEDERAL_MANAGER') {
     const fm = await db.orm.public.FederalManager.where({ id: claims.sub }).first();
     if (!fm) return { status: 'missing' };

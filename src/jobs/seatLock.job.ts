@@ -2,7 +2,6 @@ import { db } from '../config/db.js';
 import { env } from '../config/env.js';
 import { logAudit } from '../modules/audit/audit.service.js';
 import { publishTripChanged } from '../realtime/liveEvents.js';
-import { appendAuditLog, store } from '../store/memoryStore.js';
 
 export interface SeatLockSweepResult {
   expiredCount: number;
@@ -75,36 +74,6 @@ export function startSeatLockJob(): void {
   }, intervalMs);
 
   timer.unref();
-}
-
-export function expireSeatLocks(nowMs: number = Date.now()): number {
-  let expiredCount = 0;
-
-  for (const reservation of store.reservations) {
-    if (reservation.status !== 'Locked' || !reservation.lockedUntil) {
-      continue;
-    }
-
-    const expiryMs = Date.parse(reservation.lockedUntil);
-    if (Number.isFinite(expiryMs) && expiryMs <= nowMs) {
-      reservation.status = 'Expired';
-      reservation.lockedUntil = null;
-      expiredCount += 1;
-
-      appendAuditLog({
-        entityType: 'Reservation',
-        entityId: reservation.id,
-        action: 'SEAT_LOCK_EXPIRED',
-        oldValue: { status: 'Locked', seatLabel: reservation.seatLabel },
-        newValue: { status: 'Expired', seatLabel: reservation.seatLabel },
-        actorId: 'system-seat-lock-job',
-        actorRole: 'SYSTEM',
-        channel: 'Scheduler',
-      });
-    }
-  }
-
-  return expiredCount;
 }
 
 export function stopSeatLockJob(): void {

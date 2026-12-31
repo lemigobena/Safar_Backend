@@ -32,3 +32,24 @@ npm ci && npx tsc --noEmit
 npx prisma db init --no-advance-ref && npx prisma db verify
 npm test && git diff --exit-code
 ```
+
+## Station and Federal Manager data
+
+Station Managers and Station Operators sign in with accounts from the database (`POST /api/auth/login`), and everything their screens show is stored there. Only the fares a Station Manager edits are still kept in memory: they reset when the server restarts and do not change ticket prices yet.
+
+After pulling a change to `prisma/contract.prisma`, update your local database and add the demo data:
+
+```bash
+npx prisma db update
+npm run seed:unified
+```
+
+Demo sign-ins after seeding:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Federal Manager | `solomon.mol@safar.gov.et` | `SafarPass123` |
+| Station Manager | `mekdes.sm@safar.gov.et`, `girma.sm@safar.gov.et` | `safar-manager-2026` |
+| Station Operator | `abebe.op@safar.gov.et`, `bontu.op@safar.gov.et` | `safar-dispatch-2026` |
+
+A trip counts as a departure when it is marked Departed or Arrived, or when it was approved and its planned time has passed. Station and federal reports share this rule (`src/modules/reports/tripFigures.ts`). Federal reports contain region totals only.

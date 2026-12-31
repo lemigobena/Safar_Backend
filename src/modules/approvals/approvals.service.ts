@@ -1,187 +1,252 @@
-import { randomUUID } from 'node:crypto';
-import { assertSameStation } from '../../middlewares/stationScope.middleware.js';
+import { db } from '../../config/db.js';
+import { publishTripChanged } from '../../realtime/liveEvents.js';
+import { AppError, Errors } from '../../utils/response.js';
+import { nextCode, retryOnDuplicate, yearPrefix } from '../../utils/sequence.js';
+import { logAudit } from '../audit/audit.service.js';
 import {
-  appendAuditLog,
-  store,
-  type ApprovalEntity,
-  type FlagCorrectionEntity,
-} from '../../store/memoryStore.js';
-import { AppError } from '../../utils/response.js';
-import type {
-  CorrectFlagInput,
-  CreateApprovalInput,
-  FlaggedListQuery,
-} from './approvals.schema.js';
+  assertOwnTrip,
+  flagReason,
+  latestFlag,
+  loadStationTrips,
+  lockOwnTrip,
+  routeLabel,
+  timeLabel,
+} from '../station-operators/stationTrip.js';
+import type { CorrectFlagInput, CreateApprovalInput, FlaggedListQuery } from './approvals.schema.js';
 
-export function decideApproval(input: CreateApprovalInput, operatorId: string): ApprovalEntity {
-  const trip = store.trips.find((t) => t.id === input.tripId);
-  if (!trip) {
-    throw new AppError(404, 'TRIP_NOT_FOUND', `Trip ${input.tripId} not found`);
-  }
+const DECIDABLE_STATUSES = ['Announced', 'Boarding', 'Delayed'];
 
-  // Idempotent return if same decision already exists
-  const existing = store.approvals.find((a) => a.tripId === trip.id);
-  if (existing) {
-    return existing;
-  }
-
-  const oldStatus = trip.status;
-  const approved = input.capabilityPassed && trip.licenseValid;
-  const code = approved
-    ? `APR-2026-${String(store.approvalSeq++).padStart(4, '0')}`
-    : `HOLD-${String(store.approvalSeq++).padStart(4, '0')}`;
-
-  const approval: ApprovalEntity = {
-    id: randomUUID(),
-    tripId: trip.id,
-    operatorId,
-    approvalCode: code,
-    capabilityPassed: approved,
-    decision: approved ? 'Approved' : 'Rejected',
-    ...(approved ? {} : { reason: input.reason ?? 'Failed manual capability check or expired license' }),
-    decidedAt: new Date().toISOString(),
-  };
-
-  store.approvals.push(approval);
-
-  if (approved) {
-    trip.status = 'Approved';
-    trip.isFlagged = false;
-    trip.approvalCode = code;
-    delete trip.holdCode;
-    delete trip.rejectionReason;
-    delete trip.flagResolution;
-  } else {
-    trip.status = 'Rejected';
-    trip.isFlagged = true;
-    trip.flagResolution = 'open';
-    trip.holdCode = code;
-    trip.rejectionReason = approval.reason ?? 'Departure rejected';
-    delete trip.approvalCode;
-  }
-
-  appendAuditLog({
-    entityType: 'Approval',
-    entityId: approval.id,
-    action: approved ? 'TRIP_APPROVED' : 'TRIP_REJECTED',
-    stationId: trip.stationId,
-    oldValue: { status: oldStatus },
-    newValue: {
-      status: trip.status,
-      approvalCode: code,
-      decision: approval.decision,
-      reason: approval.reason ?? null,
-    },
-    actorId: operatorId,
-    actorRole: 'STATION_OPERATOR',
-    channel: 'StationOperatorWeb',
-  });
-
-  return approval;
+export interface StationActor {
+  id: string;
+  name: string;
+  stationId?: string | undefined;
 }
 
-export function getApprovalByTripId(tripId: string): ApprovalEntity {
-  const approval = store.approvals.find((a) => a.tripId === tripId);
+export interface ApprovalView {
+  id: string;
+  tripId: string;
+  operatorId: string;
+  approvalCode: string;
+  capabilityPassed: boolean;
+  decision: 'Approved' | 'Rejected';
+  reason?: string;
+  decidedAt: string;
+}
+
+function toApprovalView(row: {
+  id: string;
+  tripId: string;
+  operatorId: string;
+  approvalCode: string;
+  capabilityPassed: boolean;
+  decision: 'Approved' | 'Rejected';
+  reason: string | null;
+  decidedAt: Date;
+}): ApprovalView {
+  return {
+    id: row.id,
+    tripId: row.tripId,
+    operatorId: row.operatorId,
+    approvalCode: row.approvalCode,
+    capabilityPassed: row.capabilityPassed,
+    decision: row.decision,
+    ...(row.reason ? { reason: row.reason } : {}),
+    decidedAt: row.decidedAt.toISOString(),
+  };
+}
+
+/** A trip is decided once; asking again returns the first decision. */
+export async function decideApproval(input: CreateApprovalInput, operator: StationActor): Promise<ApprovalView> {
+  const approval = await retryOnDuplicate(() =>
+    db.transaction(async (tx) => {
+      const now = new Date();
+      const trip = await lockOwnTrip(tx, input.tripId, operator.stationId);
+      if (trip.approval) return trip.approval;
+      if (!DECIDABLE_STATUSES.includes(trip.status)) {
+        throw Errors.conflict('TRIP_NOT_DECIDABLE', `Trip ${trip.id} is ${trip.status} and can no longer be decided`);
+      }
+
+      const approved = input.capabilityPassed && trip.driver.licenseExpiry.getTime() > now.getTime();
+      const reason = approved ? null : (input.reason ?? 'Failed manual capability check or expired license');
+      const codes = await tx.orm.public.Approval.select('approvalCode').all();
+      const created = await tx.orm.public.Approval.create({
+        tripId: trip.id,
+        operatorId: operator.id,
+        approvalCode: nextCode(
+          approved ? yearPrefix('APR', now) : 'HOLD-',
+          codes.map((c) => c.approvalCode),
+        ),
+        capabilityPassed: approved,
+        decision: approved ? 'Approved' : 'Rejected',
+        reason,
+        decidedAt: now,
+      });
+
+      const status = approved ? 'Approved' : 'Rejected';
+      await tx.orm.public.Trip.where({ id: trip.id }).update({ status, isFlagged: !approved, updatedAt: now });
+      if (approved) {
+        await tx.orm.public.TripFlag.where({ tripId: trip.id, status: 'open' }).updateAll({
+          status: 'resolved',
+          reviewNote: 'Approved by the Station Operator',
+          reviewedById: operator.id,
+          reviewedByRole: 'STATION_OPERATOR',
+          reviewedAt: now,
+          updatedAt: now,
+        });
+      } else {
+        await tx.orm.public.TripFlag.create({ tripId: trip.id, flagType: 'Other', status: 'open', updatedAt: now });
+      }
+      await logAudit(
+        {
+          entityType: 'Approval',
+          entityId: created.id,
+          action: approved ? 'TRIP_APPROVED' : 'TRIP_REJECTED',
+          oldValue: { status: trip.status },
+          newValue: {
+            stationId: trip.stationId,
+            tripId: trip.id,
+            status,
+            approvalCode: created.approvalCode,
+            decision: created.decision,
+            reason,
+          },
+          actorId: operator.id,
+          actorRole: 'STATION_OPERATOR',
+          channel: 'StationOperatorWeb',
+        },
+        tx,
+      );
+      return created;
+    }),
+  );
+  publishTripChanged(approval.tripId);
+  return toApprovalView(approval);
+}
+
+export async function getApprovalByTripId(tripId: string, stationId: string | undefined): Promise<ApprovalView> {
+  const approval = await db.orm.public.Approval.where({ tripId }).include('trip').first();
   if (!approval) {
     throw new AppError(404, 'APPROVAL_NOT_FOUND', `No approval record for trip ${tripId}`);
   }
-  return approval;
+  assertOwnTrip(stationId, approval.trip);
+  return toApprovalView(approval);
 }
 
-export function listFlaggedDepartures(stationId: string, query: FlaggedListQuery) {
-  const statusFilter = query.status ?? 'all';
-  const correctionsByTrip = new Map(store.flagCorrections.map((c) => [c.tripId, c]));
+/** Every trip of the station that was flagged, newest first, including the reviewed ones. */
+export async function loadFlaggedTrips(stationId: string) {
+  const flagRows = await db.orm.public.TripFlag.include('trip').all();
+  const withFlag = flagRows.filter((f) => f.trip?.stationId === stationId).map((f) => f.tripId);
+  const marked = await db.orm.public.Trip.where({ stationId, isFlagged: true }).select('id').all();
+  const ids = [...new Set([...withFlag, ...marked.map((t) => t.id)])];
+  if (ids.length === 0) return [];
+  return loadStationTrips()
+    .where((t) => t.id.in(ids))
+    .orderBy((t) => t.plannedDeparture.desc())
+    .all();
+}
 
-  const items = store.trips
-    .filter((trip) => trip.stationId === stationId && trip.isFlagged)
+export async function listFlaggedDepartures(stationId: string, query: FlaggedListQuery) {
+  const now = new Date();
+  const [trips, managers, operators] = await Promise.all([
+    loadFlaggedTrips(stationId),
+    db.orm.public.StationManager.where({ stationId }).all(),
+    db.orm.public.StationOperator.where({ assignedStationId: stationId }).all(),
+  ]);
+  const nameOf = new Map([...managers, ...operators].map((p) => [p.id, p.name]));
+
+  const items = trips
     .map((trip) => {
-      const correction = correctionsByTrip.get(trip.id);
-      const resolutionStatus = trip.flagResolution ?? (correction ? correction.outcome : 'open');
+      const flag = latestFlag(trip.flags);
+      const resolutionStatus = flag?.status ?? 'open';
+      const reason = flagReason(trip);
+      const note = flag?.correctionNote ?? flag?.reviewNote;
       return {
         id: trip.id,
         tripId: trip.id,
-        route: trip.route,
-        driverName: trip.driverName,
-        plateNo: trip.plateNo,
-        departedAt: trip.plannedDeparture,
+        route: routeLabel(trip.route!),
+        driverName: trip.driver.name,
+        plateNo: trip.vehicle.plateNo,
+        departedAt: timeLabel(trip.actualDeparture ?? trip.plannedDeparture, now),
         stationId: trip.stationId,
         resolved: resolutionStatus !== 'open',
         resolutionStatus,
-        ...(trip.rejectionReason ? { flagReason: trip.rejectionReason } : {}),
-        ...(correction
+        ...(reason ? { flagReason: reason } : {}),
+        ...(flag?.reviewedAt
           ? {
-              reasonCode: correction.reasonCode,
-              correctionNote: correction.note,
-              reviewedBy: correction.reviewedByName,
-              reviewedAt: correction.reviewedAt,
+              reasonCode: flag.reasonCode ?? 'other',
+              correctionNote: note ?? '',
+              reviewedBy: nameOf.get(flag.reviewedById ?? '') ?? '',
+              reviewedAt: flag.reviewedAt.toISOString(),
             }
           : {}),
       };
     })
-    .filter((item) => statusFilter === 'all' || item.resolutionStatus === statusFilter);
+    .filter((item) => !query.status || query.status === 'all' || item.resolutionStatus === query.status);
 
   return { items, total: items.length };
 }
 
-export function correctFlaggedDeparture(
-  tripId: string,
-  input: CorrectFlagInput,
-  stationId: string,
-  actorId: string,
-  actorName: string
-): FlagCorrectionEntity {
-  const trip = store.trips.find((t) => t.id === tripId);
-  if (!trip) {
-    throw new AppError(404, 'TRIP_NOT_FOUND', `Trip ${tripId} not found`);
-  }
+export async function correctFlaggedDeparture(tripId: string, input: CorrectFlagInput, manager: StationActor) {
+  return db.transaction(async (tx) => {
+    const now = new Date();
+    const trip = await lockOwnTrip(tx, tripId, manager.stationId);
+    const flag = latestFlag(trip.flags);
+    if (flag && flag.status !== 'open') {
+      throw Errors.conflict('FLAG_ALREADY_CORRECTED', `Flagged departure ${tripId} has already been ${flag.status}`);
+    }
+    if (!flag && !trip.isFlagged) {
+      throw Errors.badRequest('TRIP_NOT_FLAGGED', `Trip ${tripId} is not flagged for correction`);
+    }
 
-  assertSameStation(stationId, trip.stationId, 'flagged departure');
-
-  if (!trip.isFlagged) {
-    throw new AppError(400, 'TRIP_NOT_FLAGGED', `Trip ${tripId} is not flagged for correction`);
-  }
-
-  const existing = store.flagCorrections.find((c) => c.tripId === trip.id);
-  if (existing || (trip.flagResolution && trip.flagResolution !== 'open')) {
-    throw new AppError(
-      409,
-      'FLAG_ALREADY_CORRECTED',
-      `Flagged departure ${tripId} has already been ${trip.flagResolution ?? existing?.outcome}`
+    const review = {
+      status: input.outcome,
+      reasonCode: input.reasonCode,
+      correctionNote: input.note,
+      reviewedById: manager.id,
+      reviewedByRole: 'STATION_MANAGER',
+      reviewedAt: now,
+      updatedAt: now,
+    };
+    let flagId = flag?.id;
+    if (flagId) {
+      await tx.orm.public.TripFlag.where({ id: flagId }).update(review);
+    } else {
+      flagId = (await tx.orm.public.TripFlag.create({ tripId, flagType: 'Other', ...review })).id;
+    }
+    // An escalated trip stays marked, so the Regional Manager still sees it.
+    if (input.outcome === 'resolved') {
+      await tx.orm.public.Trip.where({ id: tripId }).update({ isFlagged: false, updatedAt: now });
+    }
+    await logAudit(
+      {
+        entityType: 'FlagCorrection',
+        entityId: flagId,
+        action: input.outcome === 'escalated' ? 'FLAG_ESCALATED' : 'FLAG_RESOLVED',
+        oldValue: { flagResolution: 'open' },
+        newValue: {
+          stationId: trip.stationId,
+          tripId,
+          outcome: input.outcome,
+          reasonCode: input.reasonCode,
+          note: input.note,
+        },
+        actorId: manager.id,
+        actorRole: 'STATION_MANAGER',
+        channel: 'StationManagerWeb',
+      },
+      tx,
     );
-  }
 
-  const correction: FlagCorrectionEntity = {
-    id: randomUUID(),
-    tripId: trip.id,
-    stationId: trip.stationId,
-    outcome: input.outcome,
-    reasonCode: input.reasonCode,
-    note: input.note,
-    reviewedBy: actorId,
-    reviewedByName: actorName,
-    reviewedAt: new Date().toISOString(),
-  };
-
-  store.flagCorrections.push(correction);
-  trip.flagResolution = input.outcome;
-  trip.correctionId = correction.id;
-
-  appendAuditLog({
-    entityType: 'FlagCorrection',
-    entityId: correction.id,
-    action: input.outcome === 'escalated' ? 'FLAG_ESCALATED' : 'FLAG_RESOLVED',
-    stationId: trip.stationId,
-    oldValue: { flagResolution: 'open' },
-    newValue: {
-      tripId: trip.id,
+    return {
+      id: flagId,
+      tripId,
+      stationId: trip.stationId,
       outcome: input.outcome,
       reasonCode: input.reasonCode,
       note: input.note,
-    },
-    actorId,
-    actorRole: 'STATION_MANAGER',
-    channel: 'StationManagerWeb',
+      reviewedBy: manager.id,
+      reviewedByName: manager.name,
+      reviewedAt: now.toISOString(),
+    };
   });
-
-  return correction;
 }
