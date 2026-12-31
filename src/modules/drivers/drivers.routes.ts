@@ -28,7 +28,7 @@ router.use(authenticate);
 // Station Operator / Manager / Governance routes
 router.get(
   '/',
-  requireRoles('STATION_OPERATOR', 'STATION_MANAGER', 'REGIONAL_MANAGER', 'FEDERAL_MANAGER'),
+  requireRoles('STATION_OPERATOR', 'STATION_MANAGER', 'REGIONAL_MANAGER'),
   listDriversHandler,
 );
 router.get(

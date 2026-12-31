@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { db } from '../config/db.js';
+import { logAudit } from '../modules/audit/audit.service.js';
 import {
   addDaysToEthiopianDate,
   ethiopianDateHourToInstant,
@@ -231,6 +232,7 @@ async function run() {
     stationId: string;
     managerId: string;
     isActive: boolean;
+    suspendedReason?: string;
   }) {
     let row = await db.orm.public.StationOperator.where({ email: opts.email }).first();
     if (!row) {
@@ -241,6 +243,7 @@ async function run() {
         passwordHash: opPassHash,
         preferredLang: 'EN',
         isActive: opts.isActive,
+        suspendedReason: opts.suspendedReason ?? null,
         assignedStationId: opts.stationId,
         registeredByManagerId: opts.managerId,
         updatedAt: now,
@@ -272,8 +275,9 @@ async function run() {
     stationId: mercato.id,
     managerId: mekdesSm.id,
     isActive: false,
+    suspendedReason: 'Shift handover pending review',
   });
-  await ensureStationOperator({
+  const bontuOp = await ensureStationOperator({
     name: 'Bontu Kebede',
     email: 'bontu.op@safar.gov.et',
     phone: '+251944112233',
@@ -305,6 +309,7 @@ async function run() {
     licenseNo: string;
     licenseExpiry: Date;
     isActive: boolean;
+    operatorId?: string;
   }) {
     let row = await db.orm.public.Driver.where({ phone: opts.phone }).first();
     if (!row) {
@@ -319,7 +324,7 @@ async function run() {
         passwordHash: driverPinHash,
         preferredLang: 'EN',
         isActive: opts.isActive,
-        registeredByOperatorId: abebeOp.id,
+        registeredByOperatorId: opts.operatorId ?? abebeOp.id,
         updatedAt: now,
       });
     }
@@ -357,6 +362,7 @@ async function run() {
     licenseNo: 'ET-DL-119842',
     licenseExpiry: new Date('2027-02-10T00:00:00.000Z'),
     isActive: false,
+    operatorId: bontuOp.id,
   });
 
   async function ensureVehicle(opts: {
@@ -768,7 +774,125 @@ async function run() {
     });
   }
 
-  // 14. Print final counts
+  // 14. Two weeks of trips, so the station, regional and federal screens have figures to show.
+  // Each day is added once; its first booking code tells whether it is already there.
+  const v2 = (await db.orm.public.Vehicle.where({ plateNo: 'AA-3-71904' }).first())!;
+  const dailyTrips = [
+    { route: rMercatoHawassa, driver: dawitDrv, vehicle: v1, operator: abebeOp, hour: 7, fare: 650, seats: 14 },
+    { route: rMercatoBahirDar, driver: solomonDrv, vehicle: v2, operator: abebeOp, hour: 9, fare: 980, seats: 12 },
+    { route: rAdamaMercato, driver: bekeleDrv, vehicle: vAdama, operator: bontuOp, hour: 11, fare: 220, seats: 9 },
+    { route: rHawassaMercato, driver: dawitDrv, vehicle: v1, operator: abebeOp, hour: 15, fare: 650, seats: 10 },
+    { route: rMercatoAdama, driver: fitaDrv, vehicle: fitaMinibus, operator: abebeOp, hour: 18, fare: 220, seats: 8 },
+  ];
+  for (let ago = 13; ago >= 0; ago -= 1) {
+    const date = addDaysToEthiopianDate(today, -ago);
+    const token = date.slice(2).replaceAll('-', '');
+    if (await db.orm.public.Reservation.where({ bookingCode: `DAY-${token}-0-01` }).first()) continue;
+    await db.transaction(async (tx) => {
+      for (const [index, plan] of dailyTrips.entries()) {
+        const plannedDeparture = ethiopianDateHourToInstant(date, plan.hour);
+        const hasLeft = plannedDeparture <= now;
+        const trip = await tx.orm.public.Trip.create({
+          routeId: plan.route.id,
+          stationId: plan.route.originStationId,
+          driverId: plan.driver.id,
+          vehicleId: plan.vehicle.id,
+          plannedDeparture,
+          status: hasLeft ? 'Approved' : 'Announced',
+          updatedAt: now,
+        });
+        if (hasLeft) {
+          await tx.orm.public.Approval.create({
+            tripId: trip.id,
+            operatorId: plan.operator.id,
+            approvalCode: `APR-DAY-${token}-${index}`,
+            capabilityPassed: true,
+            decision: 'Approved',
+            decidedAt: new Date(plannedDeparture.getTime() - 20 * 60_000),
+          });
+        }
+        const seats = plan.seats - ((ago + index) % 4);
+        for (let seat = 1; seat <= seats; seat += 1) {
+          const walkIn = seat % 4 === 0;
+          const passenger = seatedPassengers[seat % seatedPassengers.length]!;
+          const reservation = await tx.orm.public.Reservation.create({
+            tripId: trip.id,
+            ...(walkIn ? { walkInName: 'Walk-in passenger' } : { passengerId: passenger.id }),
+            seatNo: seat,
+            bookingCode: `DAY-${token}-${index}-${String(seat).padStart(2, '0')}`,
+            channel: walkIn ? 'WalkIn' : passenger.channel,
+            status: 'Confirmed',
+            updatedAt: now,
+          });
+          await tx.orm.public.Payment.create({
+            reservationId: reservation.id,
+            amount: plan.fare.toFixed(2),
+            method: walkIn ? 'OperatorCash' : 'MobileMoney',
+            status: 'Paid',
+            collectedByOperatorId: walkIn ? plan.operator.id : null,
+            updatedAt: now,
+          });
+        }
+      }
+    });
+  }
+
+  // 15. Demand, delays and cancellations for the same days (not today, which operators still work on).
+  const pastDemand = [
+    { route: rMercatoBahirDar, hour: 8, seats: 16 },
+    { route: rMercatoHawassa, hour: 9, seats: 7 },
+    { route: rAdamaMercato, hour: 17, seats: 5 },
+    { route: rBahirDarMercato, hour: 7, seats: 11 },
+  ];
+  for (let ago = 13; ago >= 1; ago -= 1) {
+    const date = addDaysToEthiopianDate(today, -ago);
+    const token = date.slice(2).replaceAll('-', '');
+    const delayedBooking = await db.orm.public.Reservation.where({ bookingCode: `DAY-${token}-${ago % 5}-01` }).first();
+    const alreadyAdded = await db.orm.public.TripRequest.where({ routeId: rMercatoBahirDar.id })
+      .where((r) => r.requestedDate.eq(ethiopianDateHourToInstant(date, pastDemand[0]!.hour)))
+      .first();
+    if (!delayedBooking || alreadyAdded) continue;
+    await db.transaction(async (tx) => {
+      for (const [index, wanted] of pastDemand.entries()) {
+        await tx.orm.public.TripRequest.create({
+          passengerId: seatedPassengers[(ago + index) % seatedPassengers.length]!.id,
+          routeId: wanted.route.id,
+          requestedDate: ethiopianDateHourToInstant(date, wanted.hour),
+          seatsRequested: wanted.seats - ((ago + index) % 3),
+          channel: index % 2 === 0 ? 'Mobile' : 'USSD',
+        });
+      }
+      if (ago % 2 === 0) {
+        await logAudit(
+          {
+            entityType: 'Trip',
+            entityId: delayedBooking.tripId,
+            action: 'TRIP_DELAY_REPORTED',
+            newValue: { delayMinutes: 25 },
+            actorId: dawitDrv.id,
+            actorRole: 'DRIVER',
+            channel: 'Mobile',
+          },
+          tx,
+        );
+      }
+      if (ago % 3 === 0) {
+        const plan = dailyTrips[ago % dailyTrips.length]!;
+        await tx.orm.public.Trip.create({
+          routeId: plan.route.id,
+          stationId: plan.route.originStationId,
+          driverId: plan.driver.id,
+          vehicleId: plan.vehicle.id,
+          plannedDeparture: ethiopianDateHourToInstant(date, 20),
+          status: 'Cancelled',
+          delayOrCancelNote: 'Vehicle breakdown',
+          updatedAt: now,
+        });
+      }
+    });
+  }
+
+  // 16. Print final counts
   const counts = {
     regions: (await db.orm.public.Region.all()).length,
     stations: (await db.orm.public.Station.all()).length,

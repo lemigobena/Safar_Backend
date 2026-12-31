@@ -39,7 +39,7 @@ router.get('/', (req, res, next) => {
           next(valErr);
           return;
         }
-        listVehiclesHandler(req, res);
+        Promise.resolve(listVehiclesHandler(req, res, next)).catch(next);
       });
     });
   });

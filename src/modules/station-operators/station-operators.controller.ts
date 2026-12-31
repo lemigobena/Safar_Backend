@@ -1,25 +1,18 @@
-import type { Request, Response } from 'express';
+import type { RequestHandler } from 'express';
 import { sendSuccess } from '../../utils/response.js';
 import type { CreateSettlementInput } from './station-operators.schema.js';
-import {
-  createDailySettlement,
-  getOperatorDashboard,
-  listSettlements,
-} from './station-operators.service.js';
+import { createDailySettlement, getOperatorDashboard, listSettlements } from './station-operators.service.js';
 
-export function dashboardHandler(req: Request, res: Response): void {
-  const data = getOperatorDashboard(req.user?.stationId);
-  sendSuccess(res, data);
-}
+export const dashboardHandler: RequestHandler = async (req, res) => {
+  sendSuccess(res, await getOperatorDashboard(req.user!.stationId));
+};
 
-export function listSettlementsHandler(_req: Request, res: Response): void {
-  const items = listSettlements();
+export const listSettlementsHandler: RequestHandler = async (req, res) => {
+  const items = await listSettlements(req.user!.stationId);
   sendSuccess(res, { items, total: items.length });
-}
+};
 
-export function createSettlementHandler(req: Request, res: Response): void {
-  const actorId = req.user?.id ?? 'op-mercato-01';
-  const actorName = req.user?.name ?? 'Abebe Tadesse';
-  const settlement = createDailySettlement(req.body as CreateSettlementInput, actorId, actorName);
+export const createSettlementHandler: RequestHandler = async (req, res) => {
+  const settlement = await createDailySettlement(req.body as CreateSettlementInput, req.user!);
   sendSuccess(res, settlement, 201, 'Trip settlement reconciled and logged');
-}
+};

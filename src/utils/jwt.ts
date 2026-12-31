@@ -20,6 +20,7 @@ export interface AccessTokenPayload {
   phone?: string | undefined;
   email?: string | undefined;
   stationId?: string | undefined;
+  regionId?: string | undefined;
   preferredLang?: LanguageCode | undefined;
   name: string;
 }
@@ -55,6 +56,7 @@ export function verifyAccessToken(token: string): AccessTokenPayload {
     phone: typeof record['phone'] === 'string' ? record['phone'] : '',
     ...(typeof record['email'] === 'string' ? { email: record['email'] } : {}),
     ...(typeof record['stationId'] === 'string' ? { stationId: record['stationId'] } : {}),
+    ...(typeof record['regionId'] === 'string' ? { regionId: record['regionId'] } : {}),
     preferredLang: (record['preferredLang'] as LanguageCode | undefined) ?? 'EN',
     name: typeof record['name'] === 'string' ? record['name'] : '',
   };

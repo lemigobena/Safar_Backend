@@ -1,345 +1,180 @@
+import './unit/testEnv.js';
 import assert from 'node:assert/strict';
-import type { Server } from 'node:http';
-import { after, before, beforeEach, describe, it } from 'node:test';
-import { createApp } from '../src/app.js';
-import { resetStoreForTests, store } from '../src/store/memoryStore.js';
-import { signAuthToken } from '../src/utils/jwt.js';
+import { after, afterEach, before, describe, it } from 'node:test';
+import { db } from '../src/config/db.js';
+import { signAccessToken } from '../src/utils/jwt.js';
+import { uniquePhone } from './integration/helpers/driverTestContext.js';
+import {
+  cleanupStationTestContext,
+  createStationTestContext,
+  deleteStationTrips,
+  STATION_PASSWORD,
+  type StationTestContext,
+} from './integration/helpers/stationTestContext.js';
 
-process.env['NODE_ENV'] = 'test';
+const SM = '/api/station-managers';
+let ctx: StationTestContext;
+let mgr = '';
 
-let server: Server;
-let baseUrl = '';
-
-const mercatoManagerToken = signAuthToken({
-  sub: 'sm-mercato-01',
-  role: 'STATION_MANAGER',
-  name: 'Mekdes Hailu',
-  email: 'mekdes.sm@safar.gov.et',
-  stationId: 'stn-mercato-01',
-});
-
-const adamaManagerToken = signAuthToken({
-  sub: 'sm-adama-01',
-  role: 'STATION_MANAGER',
-  name: 'Girma Tadesse',
-  email: 'girma.sm@safar.gov.et',
-  stationId: 'stn-adama-01',
-});
-
-const operatorToken = signAuthToken({
-  sub: 'op-mercato-01',
-  role: 'STATION_OPERATOR',
-  name: 'Abebe Tadesse',
-  email: 'abebe.op@safar.gov.et',
-  stationId: 'stn-mercato-01',
-});
-
-const noStationManagerToken = signAuthToken({
-  sub: 'sm-unscoped',
-  role: 'STATION_MANAGER',
-  name: 'Unscoped Manager',
-  email: 'unscoped@safar.gov.et',
-});
-
-async function apiRequest(
-  path: string,
-  options: { method?: string; token?: string; body?: unknown } = {}
-) {
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (options.token) {
-    headers['authorization'] = `Bearer ${options.token}`;
-  }
-  const init: RequestInit = {
-    method: options.method ?? 'GET',
-    headers,
-    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-  };
-  const response = await fetch(`${baseUrl}${path}`, init);
-  const contentType = response.headers.get('content-type') ?? '';
-  if (contentType.includes('text/csv')) {
-    return { status: response.status, text: await response.text(), headers: response.headers };
-  }
-  const json = (await response.json()) as Record<string, unknown>;
-  return { status: response.status, json, headers: response.headers };
-}
+const login = (identifier: string, password: string) =>
+  ctx.call('POST', '/api/auth/login', undefined, { identifier, password });
+const correct = (tripId: string, outcome: string, token = mgr) =>
+  ctx.call('POST', `/api/approvals/${tripId}/correct`, token, {
+    outcome, reasonCode: 'operator_missed', note: 'Checked the paper slip at the gate.',
+  });
+const flagged = async (token = mgr, status = 'all') =>
+  (await ctx.call('GET', `/api/approvals/flagged?status=${status}`, token)).body.data.items;
 
 before(async () => {
-  const app = createApp();
-  server = app.listen(0);
-  await new Promise<void>((resolve) => server.once('listening', resolve));
-  const address = server.address();
-  if (address && typeof address === 'object') {
-    baseUrl = `http://127.0.0.1:${address.port}`;
-  }
+  ctx = await createStationTestContext();
+  mgr = ctx.tokens.manager;
 });
+afterEach(() => deleteStationTrips(ctx));
+after(() => cleanupStationTestContext(ctx));
 
-after(() => {
-  server.close();
-});
+describe('Station Manager API', () => {
+  it('signs in, changes the password, and loses access when removed from the station', async () => {
+    const first = await login(ctx.managerEmail, STATION_PASSWORD);
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(first.body.data.user.role, 'STATION_MANAGER');
+    assert.equal(first.body.data.user.stationId, ctx.fx.originStationId);
 
-beforeEach(() => {
-  resetStoreForTests();
-});
+    const change = (currentPassword: string, newPassword: string) =>
+      ctx.call('POST', `${SM}/change-password`, mgr, { currentPassword, newPassword });
+    assert.equal((await change('wrong', 'new-pass-1')).status, 401);
+    assert.equal((await change(STATION_PASSWORD, 'new-pass-1')).status, 200);
+    assert.equal((await login(ctx.managerEmail, STATION_PASSWORD)).status, 401);
+    assert.equal((await login(ctx.managerEmail, 'new-pass-1')).status, 200);
 
-describe('Safar_Backend — Station Manager APIs, RBAC Isolation & Audit Logs', () => {
-  it('logs in STATION_MANAGER and blocks suspended operator login', async () => {
-    const smLogin = await apiRequest('/api/auth/login', {
-      method: 'POST',
-      body: { identifier: 'mekdes.sm@safar.gov.et', password: 'safar-manager-2026' },
-    });
-    assert.equal(smLogin.status, 200);
-    const data = smLogin.json?.['data'] as { token: string; user: { role: string; stationId: string } };
-    assert.ok(data.token);
-    assert.equal(data.user.role, 'STATION_MANAGER');
-    assert.equal(data.user.stationId, 'stn-mercato-01');
-
-    const suspendedOp = await apiRequest('/api/auth/login', {
-      method: 'POST',
-      body: { identifier: 'dawit.op@safar.gov.et', password: 'safar-dispatch-2026' },
-    });
-    assert.equal(suspendedOp.status, 403);
+    const setActive = (isActive: boolean) =>
+      db.orm.public.StationManager.where({ id: ctx.fx.stnMgrId }).update({ isActive, updatedAt: new Date() });
+    await setActive(false);
+    assert.equal((await ctx.call('GET', `${SM}/overview`, mgr)).status, 401);
+    assert.equal((await login(ctx.managerEmail, 'new-pass-1')).status, 403);
+    await setActive(true);
   });
 
-  it('returns station-scoped KPIs & open flags for overview (API-121)', async () => {
-    const { status, json } = await apiRequest('/api/station-managers/overview', {
-      token: mercatoManagerToken,
-    });
-    assert.equal(status, 200);
-    const data = json?.['data'] as {
-      stationId: string;
-      kpis: {
-        departuresToday: number;
-        openFlaggedTrips: number;
-        operators: { total: number; active: number; suspended: number };
-        vehicles: { total: number; passed: number; pending: number; suspended: number };
-      };
-      flaggedTrips: Array<{ tripId: string }>;
-    };
-    assert.equal(data.stationId, 'stn-mercato-01');
-    assert.equal(data.kpis.openFlaggedTrips, 1);
-    assert.deepEqual(data.kpis.operators, { total: 3, active: 2, suspended: 1 });
-    assert.deepEqual(data.kpis.vehicles, { total: 3, passed: 1, pending: 1, suspended: 1 });
-    // Must not leak Adama's flagged trip
+  it('manages operators, whose sessions end when they are suspended or removed', async () => {
+    const input = { name: 'Selamawit Girma', email: `Selam-${ctx.fx.tag}@safar.test`, phone: uniquePhone('81'), password: 'first-pass' };
+    const created = await ctx.call('POST', `${SM}/operators`, mgr, input);
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const { id } = created.body.data;
+    assert.equal(created.body.data.stationName, `Mercato-${ctx.fx.tag}`);
+    assert.doesNotMatch(JSON.stringify(created.body), /password/i);
+    assert.equal((await ctx.call('POST', `${SM}/operators`, mgr, { ...input, phone: uniquePhone('82') })).body.error!.code, 'EMAIL_EXISTS');
+    assert.equal((await ctx.call('POST', `${SM}/operators`, mgr, { ...input, email: `x${input.email}` })).body.error!.code, 'PHONE_EXISTS');
+
+    const session = (await login(input.email, 'first-pass')).body.data.token;
+    const dashboard = async () => (await ctx.call('GET', '/api/station-operators/dashboard', session)).status;
+    const patch = (body: object) => ctx.call('PATCH', `${SM}/operators/${id}`, mgr, body);
+    assert.equal(await dashboard(), 200);
+
+    const suspended = await patch({ isActive: false, suspendedReason: 'Pending shift audit' });
+    assert.equal(suspended.body.data.suspendedReason, 'Pending shift audit');
+    assert.equal(await dashboard(), 401);
+    assert.equal((await login(input.email, 'first-pass')).body.error!.code, 'ACCOUNT_SUSPENDED');
+    assert.equal((await ctx.call('GET', `${SM}/operators?status=suspended`, mgr)).body.data.total, 1);
+    const active = await patch({ isActive: true, name: 'Selam G.' });
+    assert.deepEqual([active.body.data.name, active.body.data.suspendedReason], ['Selam G.', undefined]);
+    assert.equal(await dashboard(), 200);
+
+    assert.equal((await ctx.call('POST', `${SM}/operators/${id}/reset-password`, mgr, { newPassword: 'second-pass' })).status, 200);
+    assert.equal((await login(input.email, 'second-pass')).status, 200);
+    assert.equal((await ctx.call('DELETE', `${SM}/operators/${id}`, mgr)).status, 200);
+    assert.equal(await dashboard(), 401);
+    assert.equal((await login(input.email, 'second-pass')).status, 401);
+    assert.equal((await patch({ name: 'Back again' })).status, 404);
+
+    const logs = (await ctx.call('GET', `${SM}/audit-logs`, mgr)).body.data.items.filter((l: any) => l.entityId === id && l.action.startsWith('OPERATOR_'));
     assert.deepEqual(
-      data.flaggedTrips.map((f) => f.tripId),
-      ['TRP-2026-084']
+      logs.map((l: any) => l.action),
+      ['OPERATOR_REMOVED', 'OPERATOR_PASSWORD_RESET', 'OPERATOR_REACTIVATED', 'OPERATOR_SUSPENDED', 'OPERATOR_CREATED'],
     );
+    assert.equal((await ctx.call('GET', `${SM}/audit-logs`, ctx.tokens.otherManager)).body.data.total, 0);
   });
 
-  it('manages operators CRUD, duplicate guard, suspend/reactivate, and audit logs (API-122, API-126)', async () => {
-    const listRes = await apiRequest('/api/station-managers/operators?status=active', {
-      token: mercatoManagerToken,
-    });
-    assert.equal(listRes.status, 200);
-    assert.equal((listRes.json?.['data'] as { total: number }).total, 2);
-
-    const dupRes = await apiRequest('/api/station-managers/operators', {
-      method: 'POST',
-      token: mercatoManagerToken,
-      body: { name: 'Dup User', email: 'abebe.op@safar.gov.et', phone: '+251911223344' },
-    });
-    assert.equal(dupRes.status, 409);
-
-    const createRes = await apiRequest('/api/station-managers/operators', {
-      method: 'POST',
-      token: mercatoManagerToken,
-      body: { name: 'Selamawit Girma', email: 'selam.op@safar.gov.et', phone: '+251944556677' },
-    });
-    assert.equal(createRes.status, 201);
-    const createdId = (createRes.json?.['data'] as { id: string }).id;
-
-    const suspendRes = await apiRequest(`/api/station-managers/operators/${createdId}`, {
-      method: 'PATCH',
-      token: mercatoManagerToken,
-      body: { isActive: false, suspendedReason: 'Pending shift audit' },
-    });
-    assert.equal(suspendRes.status, 200);
-    assert.equal((suspendRes.json?.['data'] as { isActive: boolean }).isActive, false);
-
-    const reactivateRes = await apiRequest(`/api/station-managers/operators/${createdId}`, {
-      method: 'PATCH',
-      token: mercatoManagerToken,
-      body: { isActive: true },
-    });
-    assert.equal(reactivateRes.status, 200);
-    assert.equal((reactivateRes.json?.['data'] as { isActive: boolean }).isActive, true);
-
-    const auditActions = store.auditLogs.map((l) => l.action);
-    assert.ok(auditActions.includes('OPERATOR_CREATED'));
-    assert.ok(auditActions.includes('OPERATOR_SUSPENDED'));
-    assert.ok(auditActions.includes('OPERATOR_REACTIVATED'));
-    assert.ok(store.auditLogs.every((l) => Object.isFrozen(l)));
+  it('records vehicle checks and needs a reason to suspend', async () => {
+    const { vehicleId } = ctx.fx;
+    const check = (body: object, token = mgr) => ctx.call('PATCH', `/api/vehicles/${vehicleId}/capability`, token, body);
+    assert.equal((await ctx.call('GET', '/api/vehicles?status=pending', mgr)).body.data.total, 2);
+    assert.equal((await ctx.call('GET', '/api/vehicles', ctx.tokens.otherManager)).body.data.total, 0);
+    assert.equal((await check({ capabilityStatus: 'suspended' })).status, 400);
+    assert.equal((await check({ capabilityStatus: 'passed' }, ctx.tokens.otherManager)).status, 403);
+    assert.equal((await check({ capabilityStatus: 'suspended', notes: 'Worn tyres' })).body.data.notes, 'Worn tyres');
+    const passed = (await check({ capabilityStatus: 'passed', notes: 'Tyres replaced' })).body.data;
+    assert.deepEqual([passed.capabilityStatus, passed.notes, passed.capacity], ['passed', 'Tyres replaced', 44]);
+    const row = await db.orm.public.Vehicle.where({ id: vehicleId }).first();
+    assert.deepEqual([row!.capabilityStatus, row!.suspensionReason], ['passed', null]);
   });
 
-  it('lists vehicles and updates capability status with suspension reason validation (API-123)', async () => {
-    const listRes = await apiRequest('/api/vehicles?status=pending', {
-      token: mercatoManagerToken,
-    });
-    assert.equal(listRes.status, 200);
-    const listData = listRes.json?.['data'] as { items: Array<{ id: string }>; total: number };
-    assert.equal(listData.total, 1);
-    assert.equal(listData.items[0]?.id, 'veh-2');
+  it('reviews a flagged trip once, and keeps escalated trips marked for the region', async () => {
+    const [toResolve, toEscalate] = [
+      await ctx.addTrip({ status: 'Departed', isFlagged: true }), await ctx.addTrip({ status: 'Departed', isFlagged: true }),
+    ];
+    const theirs = await ctx.addTrip({ status: 'Departed', isFlagged: true, otherStation: true });
+    assert.equal((await flagged(mgr, 'open')).length, 2);
+    assert.deepEqual((await flagged(ctx.tokens.otherManager)).map((f: any) => f.tripId), [theirs]);
+    assert.equal((await correct(theirs, 'resolved')).status, 403);
+    assert.equal((await correct(await ctx.addTrip(), 'resolved')).body.error!.code, 'TRIP_NOT_FLAGGED');
 
-    const badSuspend = await apiRequest('/api/vehicles/veh-2/capability', {
-      method: 'PATCH',
-      token: mercatoManagerToken,
-      body: { capabilityStatus: 'suspended' },
-    });
-    assert.equal(badSuspend.status, 400);
+    const both = (await Promise.all([correct(toResolve, 'resolved'), correct(toResolve, 'resolved')])).map((r) => r.status);
+    assert.deepEqual(both.sort(), [201, 409]);
+    assert.equal((await correct(toEscalate, 'escalated')).body.data.reviewedByName, `Stn-${ctx.fx.tag}`);
+    const isFlagged = async (id: string) => (await db.orm.public.Trip.where({ id }).first())!.isFlagged;
+    assert.deepEqual([await isFlagged(toResolve), await isFlagged(toEscalate)], [false, true]);
 
-    const passRes = await apiRequest('/api/vehicles/veh-2/capability', {
-      method: 'PATCH',
-      token: mercatoManagerToken,
-      body: { capabilityStatus: 'passed', notes: 'Brake inspection passed' },
-    });
-    assert.equal(passRes.status, 200);
-    assert.equal(
-      (passRes.json?.['data'] as { capabilityStatus: string }).capabilityStatus,
-      'passed'
-    );
-    assert.ok(store.auditLogs.some((l) => l.action === 'VEHICLE_CAPABILITY_UPDATED'));
+    const [resolved] = await flagged(mgr, 'resolved');
+    assert.deepEqual([resolved.tripId, resolved.reasonCode, resolved.reviewedBy], [toResolve, 'operator_missed', `Stn-${ctx.fx.tag}`]);
+    const { kpis } = (await ctx.call('GET', `${SM}/overview`, mgr)).body.data;
+    assert.deepEqual([kpis.openFlaggedTrips, kpis.resolvedFlaggedTrips, kpis.escalatedFlaggedTrips], [0, 1, 1]);
   });
 
-  it('corrects flagged departure and blocks duplicate correction with 409 CONFLICT (API-124, API-129)', async () => {
-    const listRes = await apiRequest('/api/approvals/flagged?status=open', {
-      token: mercatoManagerToken,
+  it('reports the same totals as the Federal Manager sees for the region', async () => {
+    await ctx.addTrip({ status: 'Departed', at: new Date('2021-05-01T21:30:00Z'), paidSeats: 3 });
+    const late = await ctx.addTrip({ status: 'Approved', at: new Date('2021-05-02T08:00:00Z'), paidSeats: 2 });
+    await ctx.addTrip({ status: 'Announced', at: new Date('2021-05-02T09:00:00Z'), paidSeats: 4 });
+    await ctx.addTrip({ status: 'Rejected', at: new Date('2021-05-03T09:00:00Z'), isFlagged: true });
+    await db.orm.public.AuditLog.create({
+      entityType: 'Trip', entityId: late, action: 'TRIP_DELAY_REPORTED', oldValue: null, newValue: { delayMinutes: 40 },
+      actorId: ctx.fx.driverId, actorRole: 'DRIVER', channel: 'Mobile',
     });
-    assert.equal(listRes.status, 200);
-    assert.equal((listRes.json?.['data'] as { total: number }).total, 1);
 
-    const tooShort = await apiRequest('/api/approvals/TRP-2026-084/correct', {
-      method: 'POST',
-      token: mercatoManagerToken,
-      body: { outcome: 'resolved', reasonCode: 'operator_missed', note: 'short' },
+    const range = 'from=2021-05-01&to=2021-05-31';
+    const { totals, rows } = (await ctx.call('GET', `/api/reports/station?${range}`, mgr)).body.data;
+    assert.deepEqual(totals, {
+      days: 2, departures: 2, seatsSold: 5, capacity: 88, occupancyRatePct: 6, revenueEtb: 3250, flagged: 1, onTimeRatePct: 50,
     });
-    assert.equal(tooShort.status, 400);
+    assert.deepEqual(rows.map((r: any) => [r.date, r.departures]), [['2021-05-03', 0], ['2021-05-02', 2]]);
 
-    const resolved = await apiRequest('/api/approvals/TRP-2026-084/correct', {
-      method: 'POST',
-      token: mercatoManagerToken,
-      body: {
-        outcome: 'escalated',
-        reasonCode: 'unauthorized',
-        note: 'Driver left despite expired license; escalated to Regional Manager.',
-      },
-    });
-    assert.equal(resolved.status, 201);
-    assert.equal((resolved.json?.['data'] as { outcome: string }).outcome, 'escalated');
-
-    const duplicate = await apiRequest('/api/approvals/TRP-2026-084/correct', {
-      method: 'POST',
-      token: mercatoManagerToken,
-      body: {
-        outcome: 'resolved',
-        reasonCode: 'other',
-        note: 'Trying to overwrite the already-escalated audit record.',
-      },
-    });
-    assert.equal(duplicate.status, 409);
-    assert.equal(
-      (duplicate.json?.['error'] as { code: string }).code,
-      'FLAG_ALREADY_CORRECTED'
-    );
-    assert.ok(store.auditLogs.some((l) => l.action === 'FLAG_ESCALATED'));
-  });
-
-  it('serves station report JSON, rejects invalid date ranges, and exports CSV (API-125)', async () => {
-    const jsonRes = await apiRequest('/api/reports/station?from=2026-12-20&to=2026-12-26', {
-      token: mercatoManagerToken,
-    });
-    assert.equal(jsonRes.status, 200);
-    const data = jsonRes.json?.['data'] as {
-      totals: { days: number; departures: number; revenueEtb: number };
-      rows: unknown[];
-    };
-    assert.equal(data.totals.days, 7);
-    assert.equal(data.totals.departures, 165);
-    assert.equal(data.totals.revenueEtb, 1265400);
-    assert.equal(data.rows.length, 7);
-
-    const badRange = await apiRequest('/api/reports/station?from=2026-12-26&to=2026-12-20', {
-      token: mercatoManagerToken,
-    });
-    assert.equal(badRange.status, 400);
-
-    const csvRes = await apiRequest(
-      '/api/reports/station?from=2026-12-20&to=2026-12-26&format=csv',
-      { token: mercatoManagerToken }
-    );
-    assert.equal(csvRes.status, 200);
-    assert.match(csvRes.headers.get('content-disposition') ?? '', /\.csv/);
-    assert.ok((csvRes.text ?? '').startsWith('Date,Departures,Seats Sold,Capacity'));
-    assert.equal((csvRes.text ?? '').trim().split('\n').length, 8);
-  });
-
-  it('enforces strict station-scoped RBAC isolation across stations and roles (API-126, API-129)', async () => {
-    // Non-manager role rejected
-    const opOverview = await apiRequest('/api/station-managers/overview', { token: operatorToken });
-    assert.equal(opOverview.status, 403);
-
-    // Manager without stationId rejected
-    const unscoped = await apiRequest('/api/station-managers/overview', {
-      token: noStationManagerToken,
-    });
-    assert.equal(unscoped.status, 403);
-
-    // Querying another station's data rejected
-    const crossQuery = await apiRequest('/api/station-managers/overview?stationId=stn-adama-01', {
-      token: mercatoManagerToken,
-    });
-    assert.equal(crossQuery.status, 403);
-
-    // Mutating another station's operator rejected
-    const crossOp = await apiRequest('/api/station-managers/operators/op-adama-01', {
-      method: 'PATCH',
-      token: mercatoManagerToken,
-      body: { isActive: false },
-    });
-    assert.equal(crossOp.status, 403);
-
-    // Mutating another station's vehicle capability rejected
-    const crossVeh = await apiRequest('/api/vehicles/veh-adama-1/capability', {
-      method: 'PATCH',
-      token: mercatoManagerToken,
-      body: { capabilityStatus: 'pending' },
-    });
-    assert.equal(crossVeh.status, 403);
-
-    // Correcting another station's flagged trip rejected
-    const crossFlag = await apiRequest('/api/approvals/TRP-2026-901/correct', {
-      method: 'POST',
-      token: mercatoManagerToken,
-      body: {
-        outcome: 'resolved',
-        reasonCode: 'sync_delay',
-        note: 'Attempting unauthorized cross-station correction.',
-      },
-    });
-    assert.equal(crossFlag.status, 403);
-
-    // Adama manager CAN access Adama's own flagged trip
-    const adamaFlags = await apiRequest('/api/approvals/flagged', { token: adamaManagerToken });
-    assert.equal(adamaFlags.status, 200);
+    const federal = signAccessToken({ sub: ctx.fx.fedMgrId, role: 'FEDERAL_MANAGER', name: 'F' });
+    const region = (await ctx.call('GET', `/api/federal-managers/reports?${range}&regionId=${ctx.fx.regionId}`, federal)).body.data;
     assert.deepEqual(
-      (adamaFlags.json?.['data'] as { items: Array<{ tripId: string }> }).items.map((i) => i.tripId),
-      ['TRP-2026-901']
+      [region.totals.departures, Math.round((100 * region.totals.onTime) / region.totals.departures)],
+      [totals.departures, totals.onTimeRatePct],
     );
 
-    // Station Manager audit-logs endpoint only returns own station's entries
-    await apiRequest('/api/approvals/TRP-2026-901/correct', {
-      method: 'POST',
-      token: adamaManagerToken,
-      body: {
-        outcome: 'resolved',
-        reasonCode: 'sync_delay',
-        note: 'Resolved by authorized Adama station manager.',
-      },
-    });
-    const mercatoLogs = await apiRequest('/api/station-managers/audit-logs', {
-      token: mercatoManagerToken,
-    });
-    assert.equal(mercatoLogs.status, 200);
-    assert.equal((mercatoLogs.json?.['data'] as { total: number }).total, 0);
+    const csv = await fetch(`${ctx.fx.baseUrl}/api/reports/station?${range}&format=csv`, { headers: { authorization: `Bearer ${mgr}` } });
+    assert.match(csv.headers.get('content-disposition') ?? '', /\.csv/);
+    assert.deepEqual((await csv.text()).split('\n').length, 3);
+    for (const bad of ['from=2021-05-31&to=2021-05-01', 'from=2021-02-30']) {
+      assert.equal((await ctx.call('GET', `/api/reports/station?${bad}`, mgr)).status, 400);
+    }
+  });
+
+  it('keeps each station to itself', async () => {
+    const { operator, otherManager } = ctx.tokens;
+    assert.equal((await ctx.call('GET', `${SM}/overview`, operator)).status, 403);
+    assert.equal((await ctx.call('GET', `${SM}/overview?stationId=${ctx.fx.destStationId}`, mgr)).status, 403);
+    assert.equal((await ctx.call('PATCH', `${SM}/operators/${ctx.otherOperatorId}`, mgr, { isActive: false })).status, 403);
+    assert.equal((await ctx.call('GET', `${SM}/operators`, otherManager)).body.data.total, 1);
+  });
+
+  it('still edits fares, which are kept in memory for now', async () => {
+    const created = await ctx.call('POST', `${SM}/tariffs`, mgr, { destination: 'Jimma', stops: 2, officialFareEtb: 500 });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const patch = (token: string) => ctx.call('PATCH', `${SM}/tariffs/${created.body.data.id}`, token, { officialFareEtb: 520 });
+    assert.equal((await patch(mgr)).body.data.officialFareEtb, 520);
+    assert.equal((await patch(ctx.tokens.otherManager)).status, 403);
+    assert.equal((await ctx.call('GET', `${SM}/tariffs`, mgr)).body.data.total, 1);
   });
 });
-

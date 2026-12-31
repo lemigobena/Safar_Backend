@@ -1,4 +1,4 @@
-import type { Request, Response } from 'express';
+import type { RequestHandler } from 'express';
 import { sendSuccess } from '../../utils/response.js';
 import type {
   ChangeManagerPasswordInput,
@@ -23,34 +23,34 @@ import {
   updateStationTariff,
 } from './station-managers.service.js';
 
-export function getOverviewHandler(req: Request, res: Response): void {
+export const getOverviewHandler: RequestHandler = async (req, res) => {
   const stationId = req.user!.stationId!;
-  const data = getStationManagerOverview(stationId);
+  const data = await getStationManagerOverview(stationId);
   sendSuccess(res, data);
-}
+};
 
-export function listOperatorsHandler(req: Request, res: Response): void {
+export const listOperatorsHandler: RequestHandler = async (req, res) => {
   const stationId = req.user!.stationId!;
-  const data = listStationOperators(stationId, req.query as OperatorListQuery);
+  const data = await listStationOperators(stationId, req.validated!.query as OperatorListQuery);
   sendSuccess(res, data);
-}
+};
 
-export async function createOperatorHandler(req: Request, res: Response): Promise<void> {
+export const createOperatorHandler: RequestHandler = async (req, res) => {
   const stationId = req.user!.stationId!;
   const actorId = req.user!.id;
   const data = await createStationOperator(req.body as CreateOperatorInput, stationId, actorId);
   sendSuccess(res, data, 201, 'Operator created successfully');
-}
+};
 
-export function updateOperatorHandler(req: Request, res: Response): void {
+export const updateOperatorHandler: RequestHandler = async (req, res) => {
   const stationId = req.user!.stationId!;
   const actorId = req.user!.id;
   const operatorId = req.params['id'] as string;
-  const data = updateStationOperator(operatorId, req.body as UpdateOperatorInput, stationId, actorId);
+  const data = await updateStationOperator(operatorId, req.body as UpdateOperatorInput, stationId, actorId);
   sendSuccess(res, data, 200, 'Operator updated successfully');
-}
+};
 
-export async function resetOperatorPasswordHandler(req: Request, res: Response): Promise<void> {
+export const resetOperatorPasswordHandler: RequestHandler = async (req, res) => {
   const stationId = req.user!.stationId!;
   const actorId = req.user!.id;
   const operatorId = req.params['id'] as string;
@@ -61,52 +61,39 @@ export async function resetOperatorPasswordHandler(req: Request, res: Response):
     actorId
   );
   sendSuccess(res, data, 200, 'Operator password reset successfully');
-}
+};
 
-export function removeOperatorHandler(req: Request, res: Response): void {
+export const removeOperatorHandler: RequestHandler = async (req, res) => {
   const stationId = req.user!.stationId!;
   const actorId = req.user!.id;
   const operatorId = req.params['id'] as string;
-  const data = removeStationOperator(operatorId, stationId, actorId);
+  const data = await removeStationOperator(operatorId, stationId, actorId);
   sendSuccess(res, data, 200, 'Operator removed successfully');
-}
+};
 
-export function listAuditLogsHandler(req: Request, res: Response): void {
+export const listAuditLogsHandler: RequestHandler = async (req, res) => {
   const stationId = req.user!.stationId!;
-  const data = listStationAuditLogs(stationId);
+  const data = await listStationAuditLogs(stationId);
   sendSuccess(res, data);
-}
+};
 
-export function listTariffsHandler(req: Request, res: Response): void {
+export const listTariffsHandler: RequestHandler = async (req, res) => {
   const stationId = req.user!.stationId!;
-  const data = listStationTariffs(stationId);
+  const data = await listStationTariffs(stationId);
   sendSuccess(res, data);
-}
+};
 
-export function createTariffHandler(req: Request, res: Response): void {
-  const stationId = req.user!.stationId!;
-  const actorId = req.user!.id;
-  const actorName = req.user!.name;
-  const data = createStationTariff(req.body as CreateTariffInput, stationId, actorId, actorName);
+export const createTariffHandler: RequestHandler = async (req, res) => {
+  const data = await createStationTariff(req.body as CreateTariffInput, req.user!);
   sendSuccess(res, data, 201, 'Tariff created successfully');
-}
+};
 
-export function updateTariffHandler(req: Request, res: Response): void {
-  const stationId = req.user!.stationId!;
-  const actorId = req.user!.id;
-  const actorName = req.user!.name;
-  const tariffId = req.params['id'] as string;
-  const data = updateStationTariff(
-    tariffId,
-    req.body as UpdateTariffInput,
-    stationId,
-    actorId,
-    actorName,
-  );
+export const updateTariffHandler: RequestHandler = async (req, res) => {
+  const data = await updateStationTariff(String(req.params['id']), req.body as UpdateTariffInput, req.user!);
   sendSuccess(res, data, 200, 'Tariff updated successfully');
-}
+};
 
-export async function changeManagerPasswordHandler(req: Request, res: Response): Promise<void> {
+export const changeManagerPasswordHandler: RequestHandler = async (req, res) => {
   const stationId = req.user!.stationId!;
   const actorId = req.user!.id;
   const data = await changeStationManagerPassword(
@@ -115,5 +102,5 @@ export async function changeManagerPasswordHandler(req: Request, res: Response):
     actorId,
   );
   sendSuccess(res, data, 200, 'Password changed successfully');
-}
+};
 

@@ -1,25 +1,19 @@
-import type { Request, Response } from 'express';
+import type { RequestHandler } from 'express';
 import { sendSuccess } from '../../utils/response.js';
 import type { CheckoutReservationsInput, HoldSeatsInput } from './reservations.station.schema.js';
-import {
-  checkoutReservations,
-  holdSeats,
-  listReservationsForTrip,
-} from './reservations.station.service.js';
+import { checkoutReservations, holdSeats, listReservationsForTrip } from './reservations.station.service.js';
 
-export function listTripReservationsHandler(req: Request, res: Response): void {
-  const items = listReservationsForTrip(String(req.params['tripId'] ?? ''));
+export const listTripReservationsHandler: RequestHandler = async (req, res) => {
+  const items = await listReservationsForTrip(String(req.params['tripId'] ?? ''), req.user!.stationId);
   sendSuccess(res, { items, total: items.length });
-}
+};
 
-export function holdSeatsHandler(req: Request, res: Response): void {
-  const actorId = req.user?.id ?? 'op-mercato-01';
-  const result = holdSeats(req.body as HoldSeatsInput, actorId);
+export const holdSeatsHandler: RequestHandler = async (req, res) => {
+  const result = await holdSeats(req.body as HoldSeatsInput, req.user!);
   sendSuccess(res, result, 201, 'Seats locked for 10 minutes');
-}
+};
 
-export function checkoutHandler(req: Request, res: Response): void {
-  const actorId = req.user?.id ?? 'op-mercato-01';
-  const receipt = checkoutReservations(req.body as CheckoutReservationsInput, actorId);
+export const checkoutHandler: RequestHandler = async (req, res) => {
+  const receipt = await checkoutReservations(req.body as CheckoutReservationsInput, req.user!);
   sendSuccess(res, receipt, 200, 'Cash payment recorded and ticket issued');
-}
+};

@@ -176,24 +176,24 @@ describe('auth.middleware', () => {
     assert.equal(req.user, undefined);
   });
 
-  it('authenticate leaves non-DRIVER/PASSENGER roles unchanged without DB lookup', async () => {
+  it('authenticate leaves a DEVELOPER unchanged without DB lookup', async () => {
     const token = signAccessToken({
-      sub: 'op-1',
-      role: 'STATION_OPERATOR',
+      sub: 'dev-1',
+      role: 'DEVELOPER',
       phone: '+251911000005',
       preferredLang: 'AO',
-      name: 'Operator',
+      name: 'Developer',
     });
 
     const req = createMockReq(`Bearer ${token}`);
     const { nextError } = await invokeMiddleware(authenticate, req);
     assert.equal(nextError, undefined);
     assert.deepEqual(req.user, {
-      id: 'op-1',
-      role: 'STATION_OPERATOR',
+      id: 'dev-1',
+      role: 'DEVELOPER',
       phone: '+251911000005',
       preferredLang: 'AO',
-      name: 'Operator',
+      name: 'Developer',
     });
   });
 
