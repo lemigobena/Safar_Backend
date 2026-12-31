@@ -1,250 +1,199 @@
+import './unit/testEnv.js';
 import assert from 'node:assert/strict';
-import type { Server } from 'node:http';
-import { after, before, beforeEach, describe, it } from 'node:test';
-import { createApp } from '../src/app.js';
-import { expireSeatLocks } from '../src/jobs/seatLock.job.js';
-import { resetStoreForTests, store } from '../src/store/memoryStore.js';
-import { signAuthToken } from '../src/utils/jwt.js';
+import { after, afterEach, before, describe, it } from 'node:test';
+import { clearRecentSimulatedSms, getRecentSimulatedSms } from '../src/adapters/sms.js';
+import { db } from '../src/config/db.js';
+import { expireStaleSeatLocks } from '../src/jobs/seatLock.job.js';
+import { uniquePhone } from './integration/helpers/driverTestContext.js';
 import {
-  cleanupDriverTestFixtures,
-  closeTestServer,
-  createDriverTestFixtures,
-  type DriverTestFixtures,
-} from './integration/helpers/driverTestContext.js';
+  cleanupStationTestContext,
+  createStationTestContext,
+  deleteStationTrips,
+  STATION_PASSWORD,
+  type StationTestContext,
+} from './integration/helpers/stationTestContext.js';
 
-process.env['NODE_ENV'] = 'test';
+const DAY_MS = 86_400_000;
+let ctx: StationTestContext;
+let op = '';
 
-let server: Server;
-let baseUrl = '';
-
-const operatorToken = signAuthToken({
-  sub: 'op-mercato-01',
-  role: 'STATION_OPERATOR',
-  name: 'Abebe Tadesse',
-  email: 'abebe.op@safar.gov.et',
-  stationId: 'stn-mercato-01',
-});
-
-let fixtures: DriverTestFixtures;
-let driverToken = '';
-
-async function apiRequest(
-  path: string,
-  options: { method?: string; token?: string; body?: unknown } = {}
-) {
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (options.token) {
-    headers['authorization'] = `Bearer ${options.token}`;
-  }
-  const init: RequestInit = {
-    method: options.method ?? 'GET',
-    headers,
-    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-  };
-  const response = await fetch(`${baseUrl}${path}`, init);
-  const json = (await response.json()) as Record<string, unknown>;
-  return { status: response.status, json };
-}
+const hold = (tripId: string, seats: string[], token = op) =>
+  ctx.call('POST', '/api/reservations', token, { tripId, seats, walkInName: 'Mekdes Alemu', walkInPhone: '+251911842310' });
+const checkout = (reservationIds: string[], token = op) =>
+  ctx.call('POST', '/api/reservations/checkout', token, { reservationIds });
+const approve = (tripId: string, token = op) =>
+  ctx.call('POST', '/api/approvals', token, { tripId, capabilityPassed: true });
+const settle = (tripId: string, token = op) =>
+  ctx.call('POST', '/api/station-operators/settlements', token, { tripId });
+const audited = async (action: string, entityId?: string) =>
+  (await db.orm.public.AuditLog.where({ action, actorId: ctx.fx.operatorId }).all()).some(
+    (a) => (!entityId || a.entityId === entityId) && (a.newValue as { stationId: string }).stationId === ctx.fx.originStationId,
+  );
 
 before(async () => {
-  // Drivers are looked up on every request, so the token needs a real account.
-  fixtures = await createDriverTestFixtures();
-  driverToken = signAuthToken({
-    sub: fixtures.driverId,
-    role: 'DRIVER',
-    name: 'Dawit Kebede',
-    email: 'dawit@safar.gov.et',
-  });
-  const app = createApp();
-  server = app.listen(0);
-  await new Promise<void>((resolve) => server.once('listening', resolve));
-  const address = server.address();
-  if (address && typeof address === 'object') {
-    baseUrl = `http://127.0.0.1:${address.port}`;
-  }
+  ctx = await createStationTestContext();
+  op = ctx.tokens.operator;
 });
+afterEach(() => deleteStationTrips(ctx));
+after(() => cleanupStationTestContext(ctx));
 
-after(async () => {
-  await cleanupDriverTestFixtures(fixtures);
-  await closeTestServer(fixtures.server);
-  server.close();
-});
-
-beforeEach(() => {
-  resetStoreForTests();
-});
-
-describe('Safar_Backend — Station Operator APIs & RBAC', () => {
-  it('returns dashboard KPIs for authenticated STATION_OPERATOR (API-111)', async () => {
-    const { status, json } = await apiRequest('/api/station-operators/dashboard', {
-      token: operatorToken,
-    });
-    assert.equal(status, 200);
-    const data = json['data'] as { kpis: { departuresToday: number; pendingApprovals: number } };
-    assert.equal(data.kpis.departuresToday, 5);
-    assert.equal(data.kpis.pendingApprovals, 1);
+describe('Station Operator API', () => {
+  it('signs in by email or phone and locks the account after five wrong passwords', async () => {
+    const login = (identifier: string, password: string) =>
+      ctx.call('POST', '/api/auth/login', undefined, { identifier, password });
+    const { phone } = (await db.orm.public.StationOperator.where({ id: ctx.fx.operatorId }).first())!;
+    for (const identifier of [ctx.operatorEmail, phone, `0${phone.slice(4)}`]) {
+      const res = await login(identifier, STATION_PASSWORD);
+      assert.equal(res.status, 200, identifier);
+      assert.equal(res.body.data.user.role, 'STATION_OPERATOR');
+      assert.equal(res.body.data.user.stationId, ctx.fx.originStationId);
+      assert.equal(res.body.data.user.stationName, `Mercato-${ctx.fx.tag}`);
+    }
+    for (let i = 0; i < 4; i += 1) assert.equal((await login(ctx.operatorEmail, 'wrong')).status, 401);
+    assert.equal((await login(ctx.operatorEmail, 'wrong')).status, 403);
+    assert.equal((await login(ctx.operatorEmail, STATION_PASSWORD)).body.error!.code, 'ACCOUNT_LOCKED');
+    await db.orm.public.StationOperator.where({ id: ctx.fx.operatorId }).update({ failedAttempts: 0, lockedUntil: null, updatedAt: new Date() });
   });
 
-  it('enforces STATION_OPERATOR RBAC on operator-only endpoints (API-120)', async () => {
-    const noAuth = await apiRequest('/api/station-operators/dashboard');
-    assert.equal(noAuth.status, 401);
+  it("shows today's trips of the own station only", async () => {
+    const mine = await ctx.addTrip({ paidSeats: 2 });
+    await ctx.addTrip({ otherStation: true });
+    await ctx.addTrip({ at: new Date(Date.now() + 2 * DAY_MS) });
+    const { data } = (await ctx.call('GET', '/api/station-operators/dashboard', op)).body;
+    assert.deepEqual(data.queue.map((t: any) => t.id), [mine]);
+    assert.deepEqual([data.kpis.departuresToday, data.kpis.pendingApprovals, data.kpis.totalBookedSeats], [1, 1, 2]);
+    const [trip] = data.queue;
+    assert.match(trip.plannedDeparture, /^\d{2}:\d{2}$/);
+    assert.deepEqual([trip.appBookings, trip.walkInBookings, trip.fareEtb, trip.capacity], [2, 0, 650, 44]);
 
-    const driverRegister = await apiRequest('/api/drivers', {
-      method: 'POST',
-      token: driverToken,
-      body: {
-        name: 'Blocked Self Reg',
-        phone: '+251911000111',
-        nationalId: 'FAN-9999999',
-        licenseNo: 'ET-DL-999999',
-        licenseExpiry: '2029-01-01',
-        routePermitExpiry: '2029-01-01',
-        plateNo: 'AA-3-99999',
-        seatCapacity: 45,
-      },
-    });
-    assert.equal(driverRegister.status, 403);
-
-    const driverSettlement = await apiRequest('/api/station-operators/settlements', {
-      method: 'POST',
-      token: driverToken,
-      body: { tripId: 'TRP-2026-082' },
-    });
-    assert.equal(driverSettlement.status, 403);
+    const { items } = (await ctx.call('GET', '/api/trips', op)).body.data;
+    assert.deepEqual(items.map((t: any) => t.id), [mine]);
+    assert.equal((await ctx.call('GET', '/api/trips?corridor=nowhere', op)).body.data.total, 0);
+    assert.equal((await ctx.call('GET', '/api/trips?status=Announced&plate=et-', op)).body.data.total, 1);
   });
 
-  it('filters trips by corridor, plate, and status (API-112)', async () => {
-    const { status, json } = await apiRequest('/api/trips?corridor=Hawassa&plate=48210', {
-      token: operatorToken,
-    });
-    assert.equal(status, 200);
-    const data = json['data'] as { items: Array<{ id: string }>; total: number };
-    assert.equal(data.total, 1);
-    assert.equal(data.items[0]?.id, 'TRP-2026-081');
+  it('keeps operator endpoints for operators, and Federal Managers out of single trips', async () => {
+    const tripId = await ctx.addTrip();
+    assert.equal((await ctx.call('GET', '/api/station-operators/dashboard')).status, 401);
+    for (const token of [ctx.tokens.driver, ctx.tokens.manager]) {
+      assert.equal((await approve(tripId, token)).status, 403);
+      assert.equal((await settle(tripId, token)).status, 403);
+      assert.equal((await hold(tripId, ['01A'], token)).status, 403);
+    }
+    const { signAccessToken } = await import('../src/utils/jwt.js');
+    const federal = signAccessToken({ sub: ctx.fx.fedMgrId, role: 'FEDERAL_MANAGER', name: 'F' });
+    for (const path of ['/api/trips', `/api/trips/${tripId}`, '/api/drivers']) {
+      assert.equal((await ctx.call('GET', path, federal)).status, 403, path);
+    }
   });
 
-  it('issues APR-2026 approval code and logs audit entry (API-113)', async () => {
-    const { status, json } = await apiRequest('/api/approvals', {
-      method: 'POST',
-      token: operatorToken,
-      body: { tripId: 'TRP-2026-083', capabilityPassed: true },
-    });
-    assert.equal(status, 201);
-    const data = json['data'] as { approvalCode: string; decision: string };
-    assert.equal(data.decision, 'Approved');
-    assert.match(data.approvalCode, /^APR-2026-\d{4}$/);
-    assert.ok(store.auditLogs.some((log) => log.action === 'TRIP_APPROVED'));
+  it('refuses to touch trips of another station', async () => {
+    const tripId = await ctx.addTrip();
+    const { otherOperator } = ctx.tokens;
+    const held = (await hold(tripId, ['01A'])).body.data.reservations[0].id;
+    for (const res of [
+      await approve(tripId, otherOperator), await settle(tripId, otherOperator), await hold(tripId, ['01B'], otherOperator),
+      await checkout([held], otherOperator), await ctx.call('GET', `/api/reservations/trip/${tripId}`, otherOperator),
+    ]) {
+      assert.equal(res.status, 403);
+    }
+    assert.equal((await ctx.call('GET', `/api/trips/${tripId}`, otherOperator)).status, 404);
   });
 
-  it('prevents concurrent double-booking of the same seat with 409 CONFLICT (API-114, API-120)', async () => {
-    const [first, second] = await Promise.all([
-      apiRequest('/api/reservations', {
-        method: 'POST',
-        token: operatorToken,
-        body: {
-          tripId: 'TRP-2026-081',
-          seats: ['03A'],
-          walkInName: 'Mekdes Alemu',
-          walkInPhone: '+251911842310',
-        },
-      }),
-      apiRequest('/api/reservations', {
-        method: 'POST',
-        token: operatorToken,
-        body: {
-          tripId: 'TRP-2026-081',
-          seats: ['03A'],
-          walkInName: 'Another Passenger',
-          walkInPhone: '+251911842399',
-        },
-      }),
-    ]);
-
-    const statuses = [first.status, second.status].sort((a, b) => a - b);
-    assert.deepEqual(statuses, [201, 409]);
+  it('approves a trip once, even when asked twice at the same time', async () => {
+    const [tripId, second] = [await ctx.addTrip(), await ctx.addTrip()];
+    const [a, b, c] = await Promise.all([approve(tripId), approve(tripId), approve(second)]);
+    for (const res of [a, b, c]) assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.match(a.body.data.approvalCode, /^APR-\d{4}-\d{4,}$/);
+    assert.equal(a.body.data.id, b.body.data.id);
+    assert.notEqual(a.body.data.approvalCode, c.body.data.approvalCode);
+    assert.equal((await db.orm.public.Trip.where({ id: tripId }).first())!.status, 'Approved');
+    assert.ok(await audited('TRIP_APPROVED', a.body.data.id));
   });
 
-  it('expires stale seat locks via seatLock.job.ts and blocks checkout (API-115, API-120)', async () => {
-    const hold = await apiRequest('/api/reservations', {
-      method: 'POST',
-      token: operatorToken,
-      body: {
-        tripId: 'TRP-2026-081',
-        seats: ['03B'],
-        walkInName: 'Abeba T.',
-        walkInPhone: '+251911223344',
-      },
-    });
-    assert.equal(hold.status, 201);
-    const holdData = hold.json['data'] as { reservations: Array<{ id: string }> };
-    const reservationId = holdData.reservations[0]!.id;
-
-    // Advance clock past 10-minute TTL
-    const expiredCount = expireSeatLocks(Date.now() + 11 * 60 * 1000);
-    assert.equal(expiredCount, 1);
-
-    const checkout = await apiRequest('/api/reservations/checkout', {
-      method: 'POST',
-      token: operatorToken,
-      body: { reservationIds: [reservationId], method: 'OperatorCash' },
-    });
-    assert.equal(checkout.status, 409);
+  it('holds a trip whose driver has an expired license, and flags it', async () => {
+    const tripId = await ctx.addTrip({ expiredDriver: true });
+    const res = await approve(tripId);
+    assert.equal(res.body.data.decision, 'Rejected');
+    assert.match(res.body.data.approvalCode, /^HOLD-\d{4,}$/);
+    const trip = (await ctx.call('GET', `/api/trips/${tripId}`, op)).body.data;
+    assert.deepEqual([trip.status, trip.isFlagged, trip.flagResolution, trip.licenseValid], ['Rejected', true, 'open', false]);
+    assert.equal((await settle(tripId)).body.error!.code, 'TRIP_FLAGGED');
+    assert.equal((await approve(await ctx.addTrip({ status: 'Cancelled' }))).body.error!.code, 'TRIP_NOT_DECIDABLE');
   });
 
-  it('completes cash checkout and daily settlement with audit logs (API-115, API-117)', async () => {
-    const hold = await apiRequest('/api/reservations', {
-      method: 'POST',
-      token: operatorToken,
-      body: {
-        tripId: 'TRP-2026-081',
-        seats: ['03C', '03D'],
-        walkInName: 'Mekdes Alemu',
-        walkInPhone: '+251911842310',
-      },
-    });
-    assert.equal(hold.status, 201);
-    const ids = (hold.json['data'] as { reservations: Array<{ id: string }> }).reservations.map(
-      (r) => r.id
-    );
-
-    const checkout = await apiRequest('/api/reservations/checkout', {
-      method: 'POST',
-      token: operatorToken,
-      body: { reservationIds: ids, method: 'OperatorCash' },
-    });
-    assert.equal(checkout.status, 200);
-    assert.equal((checkout.json['data'] as { totalAmountEtb: number }).totalAmountEtb, 1300);
-
-    const settle = await apiRequest('/api/station-operators/settlements', {
-      method: 'POST',
-      token: operatorToken,
-      body: { tripId: 'TRP-2026-082', method: 'Cash at Mercato Counter 01' },
-    });
-    assert.equal(settle.status, 201);
-    assert.match((settle.json['data'] as { voucherNo: string }).voucherNo, /^STL-2026-\d{4}$/);
-    assert.ok(store.auditLogs.some((log) => log.action === 'SETTLEMENT_COMPLETED'));
+  it('never sells a seat twice, including seats booked in the passenger app', async () => {
+    const tripId = await ctx.addTrip({ status: 'Boarding', paidSeats: 1 });
+    const statuses = (await Promise.all([hold(tripId, ['03A']), hold(tripId, ['03A'])])).map((r) => r.status);
+    assert.deepEqual(statuses.sort(), [201, 409]);
+    const app = await hold(tripId, ['01A', '01B']);
+    assert.equal(app.status, 409);
+    assert.deepEqual((app.body.error!.details as any).conflictingSeats, ['01A']);
+    assert.equal((await hold(tripId, ['12A'])).body.error!.code, 'INVALID_SEAT_NUMBER');
+    const { items } = (await ctx.call('GET', `/api/reservations/trip/${tripId}`, op)).body.data;
+    assert.deepEqual(items.map((r: any) => r.seatLabel), ['01A', '03A']);
   });
 
-  it('looks up driver by NID and registers new driver as operator (API-116)', async () => {
-    const lookup = await apiRequest('/api/drivers/nid/FAN-89241033', { token: operatorToken });
-    assert.equal(lookup.status, 200);
-    assert.equal((lookup.json['data'] as { name: string }).name, 'Dawit Kebede');
+  it('refuses payment after the 10-minute hold has passed', async () => {
+    const tripId = await ctx.addTrip({ status: 'Boarding' });
+    const id = (await hold(tripId, ['03B'])).body.data.reservations[0].id;
+    const { expiredIds } = await expireStaleSeatLocks(new Date(Date.now() + 11 * 60_000));
+    assert.ok(expiredIds.includes(id));
+    assert.equal((await checkout([id])).body.error!.code, 'LOCK_EXPIRED');
+    assert.equal((await hold(tripId, ['03B'])).status, 201);
+  });
 
-    const created = await apiRequest('/api/drivers', {
-      method: 'POST',
-      token: operatorToken,
-      body: {
-        name: 'Kassa Hailu',
-        phone: '+251944556677',
-        nationalId: 'FAN-77889900',
-        licenseNo: 'ET-DL-554433',
-        licenseExpiry: '2028-09-01',
-        routePermitExpiry: '2028-06-01',
-        plateNo: 'AA-3-55443',
-        seatCapacity: 45,
-      },
-    });
-    assert.equal(created.status, 201);
-    assert.ok(store.auditLogs.some((log) => log.action === 'DRIVER_REGISTERED_BY_OPERATOR'));
+  it('takes the official fare once per seat and pays the driver once per trip', async () => {
+    const tripId = await ctx.addTrip({ status: 'Boarding' });
+    const ids = (await hold(tripId, ['03C', '03D'])).body.data.reservations.map((r: any) => r.id);
+    const receipts = await Promise.all([checkout(ids), checkout(ids)]);
+    for (const res of receipts) {
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.data.totalAmountEtb, 1300);
+    }
+    const payments = (await db.orm.public.Payment.all()).filter((p) => ids.includes(p.reservationId));
+    assert.equal(payments.length, 2);
+    assert.ok(payments.every((p) => p.status === 'Paid' && p.collectedByOperatorId === ctx.fx.operatorId));
+
+    const [a, b] = await Promise.all([settle(tripId), settle(tripId)]);
+    assert.equal(a!.status, 201, JSON.stringify(a!.body));
+    assert.equal(a!.body.data.id, b!.body.data.id);
+    assert.match(a!.body.data.voucherNo, /^STL-\d{4}-\d{4,}$/);
+    const { grossAmount, commissionAmount, gateLevyAmount, netAmount } = a!.body.data;
+    assert.deepEqual([grossAmount, commissionAmount, gateLevyAmount, netAmount], [1300, 65, 150, 1085]);
+    assert.deepEqual((await ctx.call('GET', '/api/station-operators/settlements', op)).body.data.items.map((s: any) => s.tripId), [tripId]);
+    assert.equal((await ctx.call('GET', '/api/station-operators/settlements', ctx.tokens.otherOperator)).body.data.total, 0);
+    assert.ok(await audited('SETTLEMENT_COMPLETED'));
+  });
+
+  it('registers a driver who can sign in with the PIN sent by SMS', async () => {
+    clearRecentSimulatedSms();
+    const { tag } = ctx.fx;
+    const body = {
+      name: 'Kassa Hailu', phone: uniquePhone('71').replace('+251', '0'), nationalId: `fan-${tag}`, licenseNo: `dl-${tag}`,
+      licenseExpiry: '2035-09-01', routePermitExpiry: '2035-06-01', plateNo: `aa-${tag}`, seatCapacity: 45,
+    };
+    const res = await ctx.call('POST', '/api/drivers', op, body);
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.deepEqual([data.status, data.licenseExpiry, data.routePermitExpiry, data.plateNo], ['Active', '2035-09-01', '2035-06-01', `AA-${tag}`]);
+    assert.ok(await audited('DRIVER_REGISTERED_BY_OPERATOR', data.id));
+
+    const sms = getRecentSimulatedSms().find((m) => m.to === data.phone)!;
+    const pin = /\b\d{6}\b/.exec(sms.message)![0];
+    assert.ok(!JSON.stringify(res.body).includes(pin));
+    assert.equal((await ctx.call('POST', '/api/auth/driver/login', undefined, { phone: data.phone, password: pin })).status, 200);
+
+    assert.equal((await ctx.call('GET', `/api/drivers/nid/FAN-${tag}`, ctx.tokens.otherOperator)).body.data.id, data.id);
+    assert.equal((await ctx.call('GET', '/api/drivers/nid/%25', op)).status, 404);
+    const listed = async (token: string) => (await ctx.call('GET', `/api/drivers?search=${tag}`, token)).body.data.items.map((d: any) => d.id);
+    assert.ok((await listed(op)).includes(data.id));
+    assert.deepEqual(await listed(ctx.tokens.otherOperator), []);
+
+    const again = (o: object) => ctx.call('POST', '/api/drivers', op, { ...body, phone: uniquePhone('72'), nationalId: `N-${tag}-9`, licenseNo: `L-${tag}-9`, plateNo: `P-${tag}-9`, ...o });
+    for (const [field, code] of [['nationalId', 'DUPLICATE_NID'], ['licenseNo', 'DUPLICATE_LICENSE'], ['phone', 'DUPLICATE_PHONE'], ['plateNo', 'DUPLICATE_PLATE']] as const) {
+      assert.equal((await again({ [field]: body[field] })).body.error!.code, code);
+    }
+    assert.equal((await again({ licenseExpiry: '2035-02-30' })).status, 400);
   });
 });

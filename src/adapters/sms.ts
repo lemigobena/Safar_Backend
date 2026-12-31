@@ -161,6 +161,15 @@ export function formatDriverTripAnnouncedSms(params: {
   }
 }
 
+/** In every language, because a new driver has not chosen one yet. */
+export function formatDriverPinSms(pin: string): string {
+  return [
+    `Safar: your driver account is ready. Your first PIN is ${pin}. Change it after you sign in.`,
+    `ሳፋር፦ የአሽከርካሪ መለያዎ ዝግጁ ነው። የመጀመሪያ ፒንዎ ${pin} ነው። ከገቡ በኋላ ይቀይሩት።`,
+    `Safar: herregni konkolaachisaa keessan qophaa'eera. PIN jalqabaa keessan ${pin} dha. Erga seentanii booda jijjiiraa.`,
+  ].join('\n');
+}
+
 export function formatQueueRequestRejectedSms(params: {
   lang: LanguageCode;
   origin: string;

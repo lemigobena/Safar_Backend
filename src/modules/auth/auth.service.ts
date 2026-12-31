@@ -3,13 +3,14 @@ import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import { signAccessToken } from '../../utils/jwt.js';
 import type { LanguageCode, UserRole } from '../../utils/jwt.js';
-import { AppError, Errors } from '../../utils/response.js';
-import { store } from '../../store/memoryStore.js';
+import { Errors, normalizeEthiopianPhone } from '../../utils/response.js';
 import { logAudit } from '../audit/audit.service.js';
 import type {
   ChangePinInput,
   DeveloperLoginInput,
+  FederalLoginInput,
   PhoneLoginInput,
+  RegionalLoginInput,
   StationLoginInput,
   UpdateLanguageInput,
 } from './auth.schema.js';
@@ -48,6 +49,49 @@ export interface SafeDeveloperView {
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface SafeRegionalManagerView {
+  userId: string;
+  name: string;
+  phone: string;
+  email: string;
+  roleId: string;
+  scopeLevel: 'REGIONAL';
+  jurisdictionId: string;
+  regionName: string;
+  regionShort: string;
+  preferredLang: LanguageCode;
+  status: 'Active' | 'Locked' | 'Deactivated';
+}
+
+export async function toSafeRegionalManager(rm: {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  preferredLang: LanguageCode;
+  isActive: boolean;
+  lockedUntil: Date | null;
+  regionId: string;
+}): Promise<SafeRegionalManagerView> {
+  const region = await db.orm.public.Region.where({ id: rm.regionId }).first();
+  const regionShort = region?.name ?? 'Region';
+  const regionName = regionShort.endsWith('Region') ? regionShort : `${regionShort} Region`;
+  const isLocked = rm.lockedUntil !== null && rm.lockedUntil.getTime() > Date.now();
+  return {
+    userId: rm.id,
+    name: rm.name,
+    phone: rm.phone,
+    email: rm.email,
+    roleId: 'role-regional-manager',
+    scopeLevel: 'REGIONAL',
+    jurisdictionId: rm.regionId,
+    regionName,
+    regionShort,
+    preferredLang: rm.preferredLang,
+    status: !rm.isActive ? 'Deactivated' : isLocked ? 'Locked' : 'Active',
+  };
 }
 
 interface AuthAccountRecord {
@@ -139,8 +183,8 @@ const DUMMY_PASSWORD_HASH =
 
 async function verifyAccountWithLockout<T extends AuthAccountRecord>(params: {
   account: T | null;
-  role: 'DRIVER' | 'PASSENGER' | 'DEVELOPER';
-  entityType: 'Driver' | 'Passenger' | 'Developer';
+  role: 'DRIVER' | 'PASSENGER' | 'DEVELOPER' | 'REGIONAL_MANAGER' | 'FEDERAL_MANAGER' | 'STATION_MANAGER' | 'STATION_OPERATOR';
+  entityType: 'Driver' | 'Passenger' | 'Developer' | 'RegionalManager' | 'FederalManager' | 'StationManager' | 'StationOperator';
   password: string;
   channel: string;
   invalidMessage: string;
@@ -356,6 +400,95 @@ export async function loginDeveloper(input: DeveloperLoginInput) {
   };
 }
 
+export interface SafeFederalManagerView {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  preferredLang: LanguageCode;
+}
+
+function toSafeFederalManager(fm: SafeFederalManagerView): SafeFederalManagerView {
+  return { id: fm.id, name: fm.name, email: fm.email, phone: fm.phone, preferredLang: fm.preferredLang };
+}
+
+export async function loginFederalManager(input: FederalLoginInput) {
+  const verified = await verifyAccountWithLockout({
+    account: await db.orm.public.FederalManager.where({ email: input.email }).first(),
+    role: 'FEDERAL_MANAGER',
+    entityType: 'FederalManager',
+    password: input.password,
+    channel: input.channel,
+    invalidMessage: 'Invalid email or password',
+    updateAttemptState: async (id, patch) => {
+      await db.orm.public.FederalManager.where({ id }).update(patch);
+    },
+  });
+
+  const token = signAccessToken({
+    sub: verified.id,
+    role: 'FEDERAL_MANAGER',
+    phone: verified.phone,
+    email: verified.email,
+    preferredLang: verified.preferredLang,
+    name: verified.name,
+  });
+
+  return { token, role: 'FEDERAL_MANAGER' as const, user: toSafeFederalManager(verified) };
+}
+
+export async function getAuthenticatedFederalManagerProfile(userId: string) {
+  const fm = await db.orm.public.FederalManager.where({ id: userId }).first();
+  if (!fm) {
+    throw Errors.notFound('FEDERAL_MANAGER_NOT_FOUND', 'Federal manager account not found');
+  }
+  return toSafeFederalManager(fm);
+}
+
+export async function loginRegionalManager(input: RegionalLoginInput) {
+  const trimmed = input.identifier.trim();
+  const rm = trimmed.includes('@')
+    ? await db.orm.public.RegionalManager.where({ email: trimmed.toLowerCase() }).first()
+    : await db.orm.public.RegionalManager.where({ phone: trimmed }).first();
+
+  const verified = await verifyAccountWithLockout({
+    account: rm,
+    role: 'REGIONAL_MANAGER',
+    entityType: 'RegionalManager',
+    password: input.password,
+    channel: input.channel,
+    invalidMessage: 'Invalid email/phone or password',
+    loginAuditExtra: rm ? { email: rm.email, regionId: rm.regionId } : undefined,
+    updateAttemptState: async (id, patch) => {
+      await db.orm.public.RegionalManager.where({ id }).update(patch);
+    },
+  });
+
+  const token = signAccessToken({
+    sub: verified.id,
+    role: 'REGIONAL_MANAGER',
+    phone: verified.phone,
+    email: verified.email,
+    regionId: verified.regionId,
+    preferredLang: verified.preferredLang,
+    name: verified.name,
+  });
+
+  return {
+    token,
+    role: 'REGIONAL_MANAGER' as const,
+    user: await toSafeRegionalManager(verified),
+  };
+}
+
+export async function getAuthenticatedRegionalManagerProfile(userId: string) {
+  const rm = await db.orm.public.RegionalManager.where({ id: userId }).first();
+  if (!rm) {
+    throw Errors.notFound('REGIONAL_MANAGER_NOT_FOUND', 'Regional manager account not found');
+  }
+  return toSafeRegionalManager(rm);
+}
+
 export async function loginByRole(input: PhoneLoginInput) {
   if (input.role === 'PASSENGER') {
     return loginPassenger(input);
@@ -467,6 +600,37 @@ export async function updateAuthenticatedLanguage(
     };
   }
 
+  if (role === 'REGIONAL_MANAGER') {
+    const existing = await db.orm.public.RegionalManager.where({ id: userId }).first();
+    if (!existing) {
+      throw Errors.notFound('REGIONAL_MANAGER_NOT_FOUND', 'Regional manager account not found');
+    }
+
+    await db.orm.public.RegionalManager.where({ id: userId }).update({
+      preferredLang: input.preferredLang,
+      updatedAt: now,
+    });
+
+    await logAudit({
+      entityType: 'RegionalManager',
+      entityId: userId,
+      action: 'REGIONAL_MANAGER_LANGUAGE_UPDATED',
+      oldValue: { preferredLang: existing.preferredLang },
+      newValue: { preferredLang: input.preferredLang },
+      actorId: userId,
+      actorRole: 'REGIONAL_MANAGER',
+      channel: input.channel,
+    });
+
+    return {
+      role: 'REGIONAL_MANAGER' as const,
+      user: await toSafeRegionalManager({
+        ...existing,
+        preferredLang: input.preferredLang,
+      }),
+    };
+  }
+
   throw Errors.forbidden(
     'ROLE_FORBIDDEN',
     `Language update via this endpoint is not configured for role ${role}`,
@@ -540,79 +704,59 @@ export async function changeDriverPin(driverId: string, input: ChangePinInput): 
   await audit('DRIVER_PIN_CHANGED', { channel: input.channel });
 }
 
+/** One sign-in for both station roles, by email or phone. */
 export async function loginStationOperator(input: StationLoginInput) {
-  const id = input.identifier.trim().toLowerCase();
+  const identifier = input.identifier.trim();
+  const key = identifier.includes('@')
+    ? { email: identifier.toLowerCase() }
+    : { phone: normalizeEthiopianPhone(identifier) };
+  const shared = {
+    password: input.password,
+    channel: 'Web',
+    invalidMessage: 'Invalid phone/email or password',
+  };
 
-  const manager = store.stationManagers.find(
-    (item) => item.email.toLowerCase() === id || item.phone.toLowerCase() === id,
-  );
+  const manager = await db.orm.public.StationManager.where(key).first();
   if (manager) {
-    const valid = await bcrypt.compare(input.password, manager.passwordHash);
-    if (!valid) {
-      throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid phone/email or password');
-    }
-
-    const token = signAccessToken({
-      sub: manager.id,
+    await verifyAccountWithLockout({
+      ...shared,
+      account: manager,
       role: 'STATION_MANAGER',
-      name: manager.name,
-      email: manager.email,
-      phone: manager.phone,
-      stationId: manager.assignedStationId,
-    });
-
-    return {
-      token,
-      user: {
-        id: manager.id,
-        name: manager.name,
-        email: manager.email,
-        phone: manager.phone,
-        role: 'STATION_MANAGER' as const,
-        stationId: manager.assignedStationId,
-        stationName: manager.stationName,
+      entityType: 'StationManager',
+      loginAuditExtra: { stationId: manager.stationId },
+      updateAttemptState: async (id, patch) => {
+        await db.orm.public.StationManager.where({ id }).update(patch);
       },
-    };
+    });
+    return stationSession(manager, 'STATION_MANAGER', manager.stationId);
   }
 
-  const op = store.operators.find(
-    (item) =>
-      !item.isDeleted &&
-      (item.email.toLowerCase() === id || item.phone.toLowerCase() === id),
-  );
-
-  if (!op) {
-    throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid phone/email or password');
+  const operator = await db.orm.public.StationOperator.where({ ...key, isDeleted: false }).first();
+  if (operator && !operator.isActive) {
+    throw Errors.forbidden('ACCOUNT_SUSPENDED', 'This operator account is currently suspended');
   }
-
-  if (!op.isActive) {
-    throw new AppError(403, 'ACCOUNT_SUSPENDED', 'This operator account is currently suspended');
-  }
-
-  const valid = await bcrypt.compare(input.password, op.passwordHash);
-  if (!valid) {
-    throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid phone/email or password');
-  }
-
-  const token = signAccessToken({
-    sub: op.id,
+  const verified = await verifyAccountWithLockout({
+    ...shared,
+    account: operator,
     role: 'STATION_OPERATOR',
-    name: op.name,
-    email: op.email,
-    phone: op.phone,
-    stationId: op.assignedStationId,
-  });
-
-  return {
-    token,
-    user: {
-      id: op.id,
-      name: op.name,
-      email: op.email,
-      phone: op.phone,
-      role: 'STATION_OPERATOR' as const,
-      stationId: op.assignedStationId,
-      stationName: op.stationName,
+    entityType: 'StationOperator',
+    loginAuditExtra: operator ? { stationId: operator.assignedStationId } : undefined,
+    updateAttemptState: async (id, patch) => {
+      await db.orm.public.StationOperator.where({ id }).update(patch);
     },
+  });
+  return stationSession(verified, 'STATION_OPERATOR', verified.assignedStationId);
+}
+
+async function stationSession(
+  account: { id: string; name: string; email: string; phone: string; preferredLang: LanguageCode },
+  role: 'STATION_MANAGER' | 'STATION_OPERATOR',
+  stationId: string,
+) {
+  const { id, name, email, phone, preferredLang } = account;
+  const station = await db.orm.public.Station.where({ id: stationId }).first();
+  return {
+    token: signAccessToken({ sub: id, role, name, email, phone, stationId, preferredLang }),
+    user: { id, name, email, phone, role, stationId, stationName: station?.name ?? '' },
   };
 }

@@ -66,14 +66,7 @@ describe('Queue requests', () => {
       phone: fx.driverPhone,
       name: 'Fita',
     });
-    // Station sign-in issues ids from the in-memory store, so only the email matches here.
-    operatorToken = signAccessToken({
-      sub: 'op-mercato-01',
-      role: 'STATION_OPERATOR',
-      name: 'Op',
-      email: `op-${fx.tag}@safar.test`,
-      stationId: 'stn-mercato-01',
-    });
+    operatorToken = signAccessToken({ sub: fx.operatorId, role: 'STATION_OPERATOR', name: 'Op' });
     const phone = uniquePhone('41');
     const driver = await db.orm.public.Driver.create({
       name: `Other-${fx.tag}`,
@@ -290,7 +283,7 @@ describe('Queue requests', () => {
     assert.equal((await decide(id, { decision: 'Approved' }, driverToken)).status, 403);
     const unknown = signAccessToken({ sub: 'nobody', role: 'STATION_OPERATOR', name: 'O' });
     const refused = await decide(id, { decision: 'Approved' }, unknown);
-    assert.equal(refused.body.error?.code, 'OPERATOR_NOT_REGISTERED');
+    assert.equal(refused.body.error?.code, 'AUTH_TOKEN_INVALID');
   });
 
   it('lets only the asking driver cancel, and only while waiting', async () => {

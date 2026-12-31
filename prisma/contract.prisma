@@ -137,6 +137,9 @@ model StationOperator {
   failedAttempts        Int                @default(0)
   lockedUntil           DateTime?
   isActive              Boolean            @default(true)
+  suspendedReason       String?
+  /// Removed operators keep their row, because approvals and payments point to it.
+  isDeleted             Boolean            @default(false)
   assignedStationId     String
   assignedStation       Station            @relation(fields: [assignedStationId], references: [id])
   registeredByManagerId String
@@ -296,6 +299,7 @@ model Vehicle {
   permitExpiry     DateTime
   capabilityStatus VehicleCapabilityStatus @default(pending)
   suspensionReason String?
+  inspectionNotes  String?
   lastInspectionAt DateTime?
   driverId         String
   driver           Driver                  @relation(fields: [driverId], references: [id])
@@ -428,7 +432,13 @@ model DriverSettlement {
   driver     Driver          @relation(fields: [driverId], references: [id])
   operatorId String
   operator   StationOperator @relation(fields: [operatorId], references: [id])
+  /// What the driver received: the fares less the commission and the gate levy.
   amount     Decimal
+  voucherNo        String?   @unique
+  grossAmount      Decimal?
+  commissionAmount Decimal?
+  gateLevyAmount   Decimal?
+  method           String?
   settledAt  DateTime        @default(now())
 }
 

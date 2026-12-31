@@ -1,11 +1,12 @@
 import { z } from 'zod';
+import { isValidEthiopianDate } from '../../utils/ethiopianTime.js';
 
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const calendarDate = z.string().refine(isValidEthiopianDate, 'Use YYYY-MM-DD format');
 
 export const stationReportQuerySchema = z
   .object({
-    from: z.string().regex(ISO_DATE_RE, 'Use YYYY-MM-DD format').optional(),
-    to: z.string().regex(ISO_DATE_RE, 'Use YYYY-MM-DD format').optional(),
+    from: calendarDate.optional(),
+    to: calendarDate.optional(),
     format: z.enum(['json', 'csv']).optional(),
     stationId: z.string().trim().optional(),
   })

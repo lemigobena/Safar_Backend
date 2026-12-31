@@ -35,7 +35,7 @@ router.get(
 
 router.use(authenticate);
 
-// Dispatch GET / by role: Driver gets PostgreSQL driver trips; Station/governance get station trips
+// Dispatch GET / by role: Driver gets PostgreSQL driver trips; station staff, Regional Managers and Developers get station trips. Federal Managers only see region totals.
 router.get('/', (req, res, next) => {
   if (req.user?.role === 'DRIVER') {
     validate({ query: driverTripsQuerySchema })(req, res, (err) => {
@@ -51,7 +51,6 @@ router.get('/', (req, res, next) => {
     'STATION_OPERATOR',
     'STATION_MANAGER',
     'REGIONAL_MANAGER',
-    'FEDERAL_MANAGER',
     'DEVELOPER',
   )(req, res, (err) => {
     if (err) {
@@ -63,7 +62,7 @@ router.get('/', (req, res, next) => {
         next(valErr);
         return;
       }
-      listStationTripsHandler(req, res);
+      Promise.resolve(listStationTripsHandler(req, res, next)).catch(next);
     });
   });
 });
@@ -101,7 +100,6 @@ router.get(
     'STATION_OPERATOR',
     'STATION_MANAGER',
     'REGIONAL_MANAGER',
-    'FEDERAL_MANAGER',
     'DEVELOPER',
   ),
   getStationTripHandler,
