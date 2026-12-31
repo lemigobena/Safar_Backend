@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { db } from '../config/db.js';
+import { logAudit } from '../modules/audit/audit.service.js';
 import {
   addDaysToEthiopianDate,
   ethiopianDateHourToInstant,
@@ -836,7 +837,62 @@ async function run() {
     });
   }
 
-  // 15. Print final counts
+  // 15. Demand, delays and cancellations for the same days (not today, which operators still work on).
+  const pastDemand = [
+    { route: rMercatoBahirDar, hour: 8, seats: 16 },
+    { route: rMercatoHawassa, hour: 9, seats: 7 },
+    { route: rAdamaMercato, hour: 17, seats: 5 },
+    { route: rBahirDarMercato, hour: 7, seats: 11 },
+  ];
+  for (let ago = 13; ago >= 1; ago -= 1) {
+    const date = addDaysToEthiopianDate(today, -ago);
+    const token = date.slice(2).replaceAll('-', '');
+    const delayedBooking = await db.orm.public.Reservation.where({ bookingCode: `DAY-${token}-${ago % 5}-01` }).first();
+    const alreadyAdded = await db.orm.public.TripRequest.where({ routeId: rMercatoBahirDar.id })
+      .where((r) => r.requestedDate.eq(ethiopianDateHourToInstant(date, pastDemand[0]!.hour)))
+      .first();
+    if (!delayedBooking || alreadyAdded) continue;
+    await db.transaction(async (tx) => {
+      for (const [index, wanted] of pastDemand.entries()) {
+        await tx.orm.public.TripRequest.create({
+          passengerId: seatedPassengers[(ago + index) % seatedPassengers.length]!.id,
+          routeId: wanted.route.id,
+          requestedDate: ethiopianDateHourToInstant(date, wanted.hour),
+          seatsRequested: wanted.seats - ((ago + index) % 3),
+          channel: index % 2 === 0 ? 'Mobile' : 'USSD',
+        });
+      }
+      if (ago % 2 === 0) {
+        await logAudit(
+          {
+            entityType: 'Trip',
+            entityId: delayedBooking.tripId,
+            action: 'TRIP_DELAY_REPORTED',
+            newValue: { delayMinutes: 25 },
+            actorId: dawitDrv.id,
+            actorRole: 'DRIVER',
+            channel: 'Mobile',
+          },
+          tx,
+        );
+      }
+      if (ago % 3 === 0) {
+        const plan = dailyTrips[ago % dailyTrips.length]!;
+        await tx.orm.public.Trip.create({
+          routeId: plan.route.id,
+          stationId: plan.route.originStationId,
+          driverId: plan.driver.id,
+          vehicleId: plan.vehicle.id,
+          plannedDeparture: ethiopianDateHourToInstant(date, 20),
+          status: 'Cancelled',
+          delayOrCancelNote: 'Vehicle breakdown',
+          updatedAt: now,
+        });
+      }
+    });
+  }
+
+  // 16. Print final counts
   const counts = {
     regions: (await db.orm.public.Region.all()).length,
     stations: (await db.orm.public.Station.all()).length,

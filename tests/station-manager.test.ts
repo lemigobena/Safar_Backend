@@ -149,8 +149,8 @@ describe('Station Manager API', () => {
     const federal = signAccessToken({ sub: ctx.fx.fedMgrId, role: 'FEDERAL_MANAGER', name: 'F' });
     const region = (await ctx.call('GET', `/api/federal-managers/reports?${range}&regionId=${ctx.fx.regionId}`, federal)).body.data;
     assert.deepEqual(
-      [region.totals.departures, region.totals.seatsSold, region.totals.seatsOffered, region.totals.revenueEtb],
-      [totals.departures, totals.seatsSold, totals.capacity, totals.revenueEtb],
+      [region.totals.departures, Math.round((100 * region.totals.onTime) / region.totals.departures)],
+      [totals.departures, totals.onTimeRatePct],
     );
 
     const csv = await fetch(`${ctx.fx.baseUrl}/api/reports/station?${range}&format=csv`, { headers: { authorization: `Bearer ${mgr}` } });

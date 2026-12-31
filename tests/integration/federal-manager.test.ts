@@ -41,6 +41,8 @@ const newManager = (overrides: Record<string, unknown> = {}) => ({
 async function addTrip(opts: {
   at: string;
   status: 'Announced' | 'Approved' | 'Departed' | 'Arrived' | 'Cancelled';
+  /** Minutes after the planned time. */
+  leftAfter?: number;
   routeId: string;
   stationId?: string;
   payments: { amount: string; status: 'Paid' | 'RefundPending' | 'Refunded' | 'Pending' }[];
@@ -52,6 +54,7 @@ async function addTrip(opts: {
     driverId: fx.driverId,
     vehicleId: fx.vehicleId,
     plannedDeparture: new Date(opts.at),
+    actualDeparture: opts.leftAfter ? new Date(Date.parse(opts.at) + opts.leftAfter * 60_000) : null,
     status: opts.status,
     updatedAt: now,
   });
@@ -73,6 +76,7 @@ async function addTrip(opts: {
       updatedAt: now,
     });
   }
+  return trip.id;
 }
 
 describe('Federal Manager API', () => {
@@ -93,19 +97,30 @@ describe('Federal Manager API', () => {
     farRouteId = route.id;
 
     // 00:30 on 10 March in Ethiopia is still 9 March in UTC.
-    await addTrip({ at: '2021-03-09T21:30:00Z', status: 'Departed', routeId: farRouteId, payments: [
+    const delayedTripId = await addTrip({ at: '2021-03-09T21:30:00Z', status: 'Departed', routeId: farRouteId, payments: [
       { amount: '100.10', status: 'Paid' }, { amount: '100.20', status: 'Paid' }, { amount: '100.00', status: 'Pending' }, { amount: '100.00', status: 'Refunded' },
     ] });
-    await addTrip({ at: '2021-03-10T06:00:00Z', status: 'Arrived', routeId: fx.outboundRouteId, payments: [{ amount: '650.00', status: 'Paid' }] });
+    await addTrip({ at: '2021-03-10T06:00:00Z', status: 'Arrived', leftAfter: 16, routeId: fx.outboundRouteId, payments: [{ amount: '650.00', status: 'Paid' }] });
     // The same route driven back from the far region.
-    await addTrip({ at: '2021-03-11T06:00:00Z', status: 'Approved', routeId: farRouteId, stationId: farStationId, payments: [{ amount: '100.00', status: 'Paid' }] });
+    await addTrip({ at: '2021-03-11T06:00:00Z', status: 'Approved', leftAfter: 15, routeId: farRouteId, stationId: farStationId, payments: [{ amount: '100.00', status: 'Paid' }] });
     await addTrip({ at: '2021-03-11T07:00:00Z', status: 'Cancelled', routeId: fx.outboundRouteId, payments: [{ amount: '650.00', status: 'RefundPending' }] });
     await addTrip({ at: '2021-03-11T08:00:00Z', status: 'Announced', routeId: fx.outboundRouteId, payments: [{ amount: '650.00', status: 'Paid' }] });
+    await db.orm.public.AuditLog.create({
+      entityType: 'Trip', entityId: delayedTripId, action: 'TRIP_DELAY_REPORTED', oldValue: null, newValue: { delayMinutes: 30 },
+      actorId: fx.driverId, actorRole: 'DRIVER', channel: 'Mobile',
+    });
+    for (const [requestedDate, seatsRequested] of [['2021-03-09T21:30:00Z', 4], ['2021-03-11T20:59:00Z', 3], ['2021-03-11T21:00:00Z', 9]] as const) {
+      await db.orm.public.TripRequest.create({
+        passengerId: fx.passengerId, routeId: farRouteId, requestedDate: new Date(requestedDate), seatsRequested, channel: 'Mobile',
+      });
+    }
     // Midnight on 12 March in Ethiopia is outside the report.
     await addTrip({ at: '2021-03-11T21:00:00Z', status: 'Departed', routeId: fx.outboundRouteId, payments: [{ amount: '650.00', status: 'Paid' }] });
   });
 
   after(async () => {
+    await db.orm.public.TripRequest.where({ routeId: farRouteId }).deleteAll();
+    await db.orm.public.AuditLog.where({ actorId: fx.driverId }).deleteAll();
     for (const id of managerIds) {
       await db.orm.public.AuditLog.where({ entityId: id }).deleteAll();
       await db.orm.public.RegionalManager.where({ id }).delete();
@@ -213,22 +228,48 @@ describe('Federal Manager API', () => {
     assert.equal((await call('POST', `${API}/regional-managers/missing/activate`)).status, 404);
   });
 
-  it('adds up departures, money and refunds by region, day and region pair', async () => {
+  it('counts departures, on-time trips and cancellations by region, day and region pair', async () => {
     const res = await report(`from=${DAY_ONE}&to=${DAY_TWO}`);
     assert.equal(res.status, 200, JSON.stringify(res.body));
     const { totals, days, regions, corridors } = res.body.data;
-    assert.deepEqual(totals, {
-      departures: 3, interRegional: 2, seatsOffered: 132, seatsSold: 4, revenueEtb: 950.3, refunds: 2, refundedEtb: 750,
-    });
-    assert.deepEqual(days.map((d: any) => [d.date, d.departures, d.revenueEtb]), [[DAY_ONE, 2, 850.3], [DAY_TWO, 1, 100]]);
+    assert.deepEqual(totals, { departures: 3, interRegional: 2, onTime: 1, cancelled: 1 });
+    assert.deepEqual(days.map((d: any) => [d.date, d.departures, d.onTime, d.cancelled]), [[DAY_ONE, 2, 0, 0], [DAY_TWO, 1, 1, 1]]);
     const own = regions.find((r: any) => r.regionId === fx.regionId);
     const far = regions.find((r: any) => r.regionId === farRegionId);
-    assert.deepEqual([own.departures, own.interRegional, own.activeManagers], [2, 1, 2]);
-    assert.deepEqual([far.departures, far.interRegional, far.activeManagers], [1, 1, 0]);
+    assert.deepEqual([own.departures, own.interRegional, own.onTime, own.cancelled], [2, 1, 0, 1]);
+    assert.deepEqual([far.departures, far.interRegional, far.onTime, far.cancelled], [1, 1, 1, 0]);
     assert.deepEqual(
-      corridors.map((c: any) => [c.from, c.to, c.departures]).sort(),
-      [[`FarRegion-${fx.tag}`, `TestRegion-${fx.tag}`, 1], [`TestRegion-${fx.tag}`, `FarRegion-${fx.tag}`, 1]],
+      corridors.map((c: any) => [c.from, c.to, c.departures, c.onTime]).sort(),
+      [[`FarRegion-${fx.tag}`, `TestRegion-${fx.tag}`, 1, 1], [`TestRegion-${fx.tag}`, `FarRegion-${fx.tag}`, 1, 0]],
     );
+  });
+
+  it('compares with the same number of days just before', async () => {
+    const { totals, previous } = (await report(`from=${DAY_TWO}&to=${DAY_TWO}`)).body.data;
+    assert.deepEqual([totals.departures, previous.departures, previous.cancelled], [1, 2, 0]);
+    const next = (await report('from=2021-03-12&to=2021-03-13')).body.data;
+    assert.deepEqual(next.previous, { departures: 3, interRegional: 2, onTime: 1, cancelled: 1 });
+  });
+
+  it('shows where passengers asked to travel, next to the trips that ran', async () => {
+    const { demand } = (await report(`from=${DAY_ONE}&to=${DAY_TWO}`)).body.data;
+    assert.deepEqual(demand, [
+      { from: `TestRegion-${fx.tag}`, to: `FarRegion-${fx.tag}`, requests: 2, seatsRequested: 7, departures: 1 },
+    ]);
+    assert.deepEqual((await report(`from=${DAY_ONE}&to=${DAY_TWO}&regionId=${farRegionId}`)).body.data.demand, []);
+  });
+
+  it('counts vehicle checks, expired licences and stations with no manager', async () => {
+    const { safety, coverage } = (await report(`from=${DAY_ONE}&to=${DAY_ONE}`)).body.data;
+    const own = (rows: any[]) => rows.find((r) => r.region === `TestRegion-${fx.tag}`);
+    const far = (rows: any[]) => rows.find((r) => r.region === `FarRegion-${fx.tag}`);
+    const { region: _, ...figures } = own(safety);
+    assert.deepEqual(figures, { vehicles: 2, passed: 0, pending: 2, suspended: 0, drivers: 2, expiredLicences: 1 });
+    assert.equal(far(safety).vehicles, 0);
+    const stations = await db.orm.public.Station.where({ regionId: fx.regionId, isActive: true }).all();
+    assert.deepEqual([own(coverage).activeManagers, own(coverage).stations], [2, stations.length]);
+    assert.equal(own(coverage).stationsWithoutManager, stations.length - 1);
+    assert.deepEqual([far(coverage).activeManagers, far(coverage).stations, far(coverage).stationsWithoutManager], [0, 1, 1]);
   });
 
   it('does not count an approved trip before its planned time', async () => {
@@ -236,7 +277,7 @@ describe('Federal Manager API', () => {
     const day = new Date(at.getTime() + 3 * 3_600_000).toISOString().slice(0, 10);
     await addTrip({ at: at.toISOString(), status: 'Approved', routeId: farRouteId, payments: [{ amount: '100.00', status: 'Paid' }] });
     const { totals } = (await report(`from=${day}&to=${day}&regionId=${fx.regionId}`)).body.data;
-    assert.deepEqual([totals.departures, totals.revenueEtb], [0, 0]);
+    assert.equal(totals.departures, 0);
   });
 
   it('limits a report to one region', async () => {
@@ -247,11 +288,11 @@ describe('Federal Manager API', () => {
     assert.equal((await report(`from=${DAY_ONE}&to=${DAY_TWO}&regionId=missing`)).status, 404);
   });
 
-  it('never reveals a station, vehicle, driver or passenger', async () => {
+  it('never reveals a station, vehicle, driver, passenger, seat sales or money', async () => {
     const responses = [await report(`from=${DAY_ONE}&to=${DAY_TWO}`), await call('GET', `${API}/overview`)];
     for (const res of responses) assert.equal(res.status, 200);
     const text = JSON.stringify(responses.map((res) => res.body));
-    for (const secret of [`Mercato-${fx.tag}`, `SecretStation-${fx.tag}`, `ET-${fx.tag}`, `Fita-${fx.tag}`, `SecretPax-${fx.tag}`, fx.originStationId, fx.driverId, fx.vehicleId, 'flagged']) {
+    for (const secret of [`Mercato-${fx.tag}`, `SecretStation-${fx.tag}`, `ET-${fx.tag}`, `Fita-${fx.tag}`, `SecretPax-${fx.tag}`, fx.originStationId, fx.driverId, fx.vehicleId, 'flagged', 'seatsSold', 'revenue', 'refund']) {
       assert.ok(!text.includes(secret), secret);
     }
   });
@@ -275,7 +316,7 @@ describe('Federal Manager API', () => {
 
   it('gives an overview for today', async () => {
     const { data } = (await call('GET', `${API}/overview`)).body;
-    assert.ok(data.regions.some((r: any) => r.regionId === fx.regionId && r.activeManagers === 2));
+    assert.ok(data.regions.some((r: any) => r.regionId === fx.regionId && r.activeManagers === 2 && r.cancelled === 0));
     assert.ok(data.activeManagers >= 2);
     assert.ok(data.corridors.length <= 5);
   });

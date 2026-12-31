@@ -5,10 +5,9 @@ import {
   getEthiopianDayBounds,
 } from '../../utils/ethiopianTime.js';
 import type { StationReportQuery } from './reports.schema.js';
-import { addFigures, emptyFigures, figuresOf, hasDeparted } from './tripFigures.js';
+import { addFigures, emptyFigures, figuresOf, findDelayedTrips, hasDeparted, leftOnTime } from './tripFigures.js';
 
 const DEFAULT_DAYS = 30;
-const ON_TIME_GRACE_MS = 15 * 60_000;
 
 export interface DailyStationReport {
   stationId: string;
@@ -36,14 +35,7 @@ export async function getStationReport(stationId: string, query: StationReportQu
     .include('reservations', (r) => r.include('payment'))
     .all();
 
-  const departedIds = trips.filter((t) => hasDeparted(t, now)).map((t) => t.id);
-  const delays =
-    departedIds.length === 0
-      ? []
-      : await db.orm.public.AuditLog.where({ entityType: 'Trip', action: 'TRIP_DELAY_REPORTED' })
-          .where((a) => a.entityId.in(departedIds))
-          .all();
-  const delayed = new Set(delays.map((a) => a.entityId));
+  const delayed = await findDelayedTrips(trips.filter((t) => hasDeparted(t, now)).map((t) => t.id));
 
   const days = new Map<string, { figures: ReturnType<typeof emptyFigures>; flagged: number; onTime: number }>();
   for (const trip of trips) {
@@ -52,10 +44,7 @@ export async function getStationReport(stationId: string, query: StationReportQu
     days.set(date, day);
     addFigures(day.figures, figuresOf(trip, now));
     if (trip.isFlagged || trip.flags.length > 0) day.flagged += 1;
-    const leftLate =
-      trip.actualDeparture !== null &&
-      trip.actualDeparture.getTime() - trip.plannedDeparture.getTime() > ON_TIME_GRACE_MS;
-    if (hasDeparted(trip, now) && !delayed.has(trip.id) && !leftLate) day.onTime += 1;
+    if (hasDeparted(trip, now) && leftOnTime(trip, delayed)) day.onTime += 1;
   }
 
   const totals = emptyFigures();
