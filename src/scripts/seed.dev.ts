@@ -767,6 +767,253 @@ async function seed() {
     });
   }
 
+  // =========================================================================
+  // 16. Oromia Regional Manager Seed Data (from Safar_RegionalManager_Web mocks)
+  // =========================================================================
+  const orRegion = regions.OR!;
+  const orStations = {
+    adama: stations.adama!,
+    jimma: stations.jimma!,
+    shashemene: await findOrCreateStation('Shashemene', 'Shashemene', orRegion.id),
+    ambo: await findOrCreateStation('Ambo', 'Ambo', orRegion.id),
+  };
+
+  // Station Managers for Shashemene and Ambo (Jimma intentionally left unassigned)
+  const orSmSeeds = [
+    { key: 'shashemene', name: 'Station manager B', email: 'shashemene.sm@safar.gov.et', phone: '+251912780022', station: orStations.shashemene.id, lang: 'AO' as const },
+    { key: 'ambo', name: 'Station manager C', email: 'ambo.sm@safar.gov.et', phone: '+251913990033', station: orStations.ambo.id, lang: 'AM' as const },
+  ];
+  const orSms: Record<string, NonNullable<Awaited<ReturnType<typeof db.orm.public.StationManager.first>>>> = {};
+  for (const s of orSmSeeds) {
+    let existing = await db.orm.public.StationManager.where({ email: s.email }).first();
+    if (!existing) {
+      existing = await db.orm.public.StationManager.create({
+        name: s.name,
+        phone: s.phone,
+        email: s.email,
+        passwordHash,
+        stationId: s.station,
+        registeredByRegionalId: rms.OR!.id,
+        preferredLang: s.lang,
+        updatedAt: now,
+      });
+    }
+    orSms[s.key] = existing;
+  }
+
+  // Operators for Shashemene and Ambo
+  const orOpSeeds = [
+    { key: 'sh_1', name: 'Bikila Gemechu', email: 'op1.shashemene@safar.gov.et', phone: '+251914100001', station: orStations.shashemene.id, sm: orSms.shashemene!.id, lang: 'AO' as const },
+    { key: 'sh_2', name: 'Hawa Mohammed', email: 'op2.shashemene@safar.gov.et', phone: '+251914100002', station: orStations.shashemene.id, sm: orSms.shashemene!.id, lang: 'EN' as const },
+    { key: 'am_1', name: 'Tola Daba', email: 'op1.ambo@safar.gov.et', phone: '+251914100003', station: orStations.ambo.id, sm: orSms.ambo!.id, lang: 'AM' as const },
+    { key: 'am_2', name: 'Chaltu Bekele', email: 'op2.ambo@safar.gov.et', phone: '+251914100004', station: orStations.ambo.id, sm: orSms.ambo!.id, lang: 'AO' as const },
+  ];
+  const orOps: Record<string, NonNullable<Awaited<ReturnType<typeof db.orm.public.StationOperator.first>>>> = {};
+  for (const o of orOpSeeds) {
+    let existing = await db.orm.public.StationOperator.where({ email: o.email }).first();
+    if (!existing) {
+      existing = await db.orm.public.StationOperator.create({
+        name: o.name,
+        phone: o.phone,
+        email: o.email,
+        passwordHash,
+        assignedStationId: o.station,
+        registeredByManagerId: o.sm,
+        preferredLang: o.lang,
+        updatedAt: now,
+      });
+    }
+    orOps[o.key] = existing;
+  }
+
+  // Oromia corridor routes
+  const orRoutes = {
+    ad_aa: routes.ad_aa!,
+    aa_ad: routes.aa_ad!,
+    aa_jm: routes.aa_jm!,
+    jm_aa: await findOrCreateRoute(orStations.jimma.id, stations.aa_mercato!.id, '650.00', 352, primaryFed.id),
+    ad_sh: await findOrCreateRoute(orStations.adama.id, orStations.shashemene.id, '300.00', 155, primaryFed.id),
+    sh_ad: await findOrCreateRoute(orStations.shashemene.id, orStations.adama.id, '300.00', 155, primaryFed.id),
+    sh_aa: await findOrCreateRoute(orStations.shashemene.id, stations.aa_meskel!.id, '300.00', 250, primaryFed.id),
+    aa_am: await findOrCreateRoute(stations.aa_mercato!.id, orStations.ambo.id, '220.00', 114, primaryFed.id),
+    am_aa: await findOrCreateRoute(orStations.ambo.id, stations.aa_mercato!.id, '220.00', 114, primaryFed.id),
+  };
+
+  // Oromia fleet & trips (including flagged departures at Ambo & corrected departure at Adama)
+  const orFleet = [
+    { driverName: 'Girma Tadesse', phone: '+251915000001', nid: 'ET-NID-20001', lic: 'ET-LIC-20001', plate: 'OR-3-00001', cap: 14, route: orRoutes.aa_ad, station: orStations.adama.id, op: ops.adama!.id, hrsAgo: 3, status: 'Departed' as const, fare: '250.00', flagged: false, note: null, booked: 14, refunded: 0 },
+    { driverName: 'Abdisa Fekadu', phone: '+251915000004', nid: 'ET-NID-20004', lic: 'ET-LIC-20004', plate: 'OR-3-00004', cap: 14, route: orRoutes.ad_sh, station: orStations.adama.id, op: ops.adama!.id, hrsAgo: 72, status: 'Approved' as const, fare: '250.00', flagged: true, note: 'Manual gate slip APR-2026-0814 verified by Station manager A.', booked: 11, refunded: 1 },
+    { driverName: 'Beshada Regassa', phone: '+251915000005', nid: 'ET-NID-20005', lic: 'ET-LIC-20005', plate: 'OR-3-00005', cap: 14, route: orRoutes.aa_ad, station: orStations.adama.id, op: ops.adama_2!.id, hrsAgo: 1, status: 'Delayed' as const, fare: '250.00', flagged: false, note: 'Delayed 20m at gate', booked: 9, refunded: 0 },
+    { driverName: 'Kuma Lemma', phone: '+251915000112', nid: 'ET-NID-20112', lic: 'ET-LIC-20112', plate: 'OR-3-00112', cap: 14, route: orRoutes.sh_ad, station: orStations.shashemene.id, op: orOps.sh_1!.id, hrsAgo: 4, status: 'Departed' as const, fare: '300.00', flagged: false, note: null, booked: 14, refunded: 1 },
+    { driverName: 'Mekonnen Dinka', phone: '+251915000118', nid: 'ET-NID-20118', lic: 'ET-LIC-20118', plate: 'OR-3-00118', cap: 14, route: orRoutes.sh_aa, station: orStations.shashemene.id, op: orOps.sh_2!.id, hrsAgo: -1, status: 'Approved' as const, fare: '300.00', flagged: false, note: null, booked: 12, refunded: 0 },
+    { driverName: 'Nega Worku', phone: '+251915000201', nid: 'ET-NID-20201', lic: 'ET-LIC-20201', plate: 'OR-3-00201', cap: 14, route: orRoutes.jm_aa, station: orStations.jimma.id, op: ops.adama!.id, hrsAgo: 5, status: 'Departed' as const, fare: '650.00', flagged: false, note: null, booked: 13, refunded: 1 },
+    { driverName: 'Teshome Abate', phone: '+251915000209', nid: 'ET-NID-20209', lic: 'ET-LIC-20209', plate: 'OR-3-00209', cap: 14, route: orRoutes.jm_aa, station: orStations.jimma.id, op: ops.adama!.id, hrsAgo: -2, status: 'Announced' as const, fare: '650.00', flagged: false, note: null, booked: 8, refunded: 0 },
+    { driverName: 'Lema Gurmu', phone: '+251915000302', nid: 'ET-NID-20302', lic: 'ET-LIC-20302', plate: 'AA-3-00002', cap: 14, route: orRoutes.aa_am, station: orStations.ambo.id, op: orOps.am_1!.id, hrsAgo: 2, status: 'Departed' as const, fare: '220.00', flagged: true, note: null, booked: 10, refunded: 0 },
+    { driverName: 'Dinsa Tulu', phone: '+251915000303', nid: 'ET-NID-20303', lic: 'ET-LIC-20303', plate: 'AA-3-00003', cap: 14, route: orRoutes.aa_am, station: orStations.ambo.id, op: orOps.am_1!.id, hrsAgo: 26, status: 'Departed' as const, fare: '220.00', flagged: true, note: null, booked: 9, refunded: 1 },
+    { driverName: 'Fufa Hailu', phone: '+251915000304', nid: 'ET-NID-20304', lic: 'ET-LIC-20304', plate: 'OR-3-00304', cap: 14, route: orRoutes.am_aa, station: orStations.ambo.id, op: orOps.am_2!.id, hrsAgo: -0.5, status: 'Boarding' as const, fare: '220.00', flagged: false, note: null, booked: 7, refunded: 0 },
+  ];
+
+  const orTrips: Record<string, { id: string; driverId: string; opId: string; fare: string; stationId: string }> = {};
+  for (const item of orFleet) {
+    let driver = await db.orm.public.Driver.where({ licenseNo: item.lic }).first();
+    if (!driver) {
+      driver = await db.orm.public.Driver.create({
+        name: item.driverName,
+        phone: item.phone,
+        passwordHash,
+        nationalId: item.nid,
+        licenseNo: item.lic,
+        licenseExpiry: nextYear,
+        registeredByOperatorId: item.op,
+        updatedAt: now,
+      });
+    }
+
+    let vehicle = await db.orm.public.Vehicle.where({ plateNo: item.plate }).first();
+    if (!vehicle) {
+      vehicle = await db.orm.public.Vehicle.create({
+        plateNo: item.plate,
+        seatCapacity: item.cap,
+        permitExpiry: nextYear,
+        driverId: driver.id,
+        updatedAt: now,
+      });
+    }
+
+    let trip = await db.orm.public.Trip.where({
+      routeId: item.route.id,
+      vehicleId: vehicle.id,
+    }).first();
+    const plannedAt = new Date(now.getTime() - item.hrsAgo * 60 * 60_000);
+    if (!trip) {
+      trip = await db.orm.public.Trip.create({
+        routeId: item.route.id,
+        stationId: item.station,
+        driverId: driver.id,
+        vehicleId: vehicle.id,
+        plannedDeparture: plannedAt,
+        actualDeparture: item.status === 'Departed' || item.status === 'Approved' ? plannedAt : null,
+        status: item.status,
+        isFlagged: item.flagged,
+        delayOrCancelNote: item.note,
+        updatedAt: now,
+      });
+    }
+
+    orTrips[item.plate] = { id: trip.id, driverId: driver.id, opId: item.op, fare: item.fare, stationId: item.station };
+
+    // Reservations & payments for realistic utilization and revenue
+    for (let seat = 1; seat <= item.booked; seat += 1) {
+      const code = `SFR-OR-${item.plate.replace(/[^A-Z0-9]/g, '')}-${seat}`;
+      let res = await db.orm.public.Reservation.where({ bookingCode: code }).first();
+      const isRefund = seat === item.booked && item.refunded > 0;
+      if (!res) {
+        res = await db.orm.public.Reservation.create({
+          tripId: trip.id,
+          passengerId: passengers[(seat + item.cap) % passengers.length]!.id,
+          seatNo: seat,
+          bookingCode: code,
+          channel: seat % 3 === 0 ? 'USSD' : seat % 2 === 0 ? 'Web' : 'Mobile',
+          status: isRefund ? 'Cancelled' : 'Confirmed',
+          createdAt: plannedAt,
+          updatedAt: plannedAt,
+        });
+      }
+      const existingPay = await db.orm.public.Payment.where({ reservationId: res.id }).first();
+      if (!existingPay) {
+        await db.orm.public.Payment.create({
+          reservationId: res.id,
+          amount: item.fare,
+          method: 'MobileMoney',
+          status: isRefund ? 'Refunded' : 'Paid',
+          txRef: `OR-${item.plate.replace(/[^A-Z0-9]/g, '')}-${seat}`,
+          createdAt: plannedAt,
+          updatedAt: plannedAt,
+        });
+      }
+    }
+  }
+
+  // Corrected approval for OR-3-00004 (matches flg-3 in flags.mock.ts)
+  const existingApr814 = await db.orm.public.Approval.where({ approvalCode: 'APR-2026-0814' }).first();
+  if (!existingApr814 && orTrips['OR-3-00004']) {
+    await db.orm.public.Approval.create({
+      tripId: orTrips['OR-3-00004'].id,
+      operatorId: orTrips['OR-3-00004'].opId,
+      approvalCode: 'APR-2026-0814',
+      capabilityPassed: true,
+      decision: 'Approved',
+      reason: 'Manual gate slip APR-2026-0814 verified by Station manager A.',
+      decidedAt: new Date(now.getTime() - 71.5 * 60 * 60_000),
+    });
+  }
+
+  // Ensure Oromia flag/correction audit logs exist (idempotent check)
+  const latestAudits = await db.orm.public.AuditLog.all();
+  const hasFlagAudit = latestAudits.some((a) => a.action === 'FLAGGED_UNAPPROVED' && a.entityId === orTrips['AA-3-00002']?.id);
+  if (!hasFlagAudit && orTrips['AA-3-00002'] && orTrips['AA-3-00003'] && orTrips['OR-3-00004']) {
+    const orAudits = [
+      {
+        entityType: 'Trip',
+        entityId: orTrips['AA-3-00002'].id,
+        action: 'FLAGGED_UNAPPROVED',
+        oldValue: null,
+        newValue: { summary: 'Flagged AA-3-00002 departing Ambo without approval', stationId: orStations.ambo.id },
+        actorId: 'cron-worker',
+        actorRole: 'REGIONAL_MANAGER',
+        channel: 'Cron',
+        createdAt: new Date(now.getTime() - 2 * 60 * 60_000),
+      },
+      {
+        entityType: 'Trip',
+        entityId: orTrips['AA-3-00003'].id,
+        action: 'FLAGGED_UNAPPROVED',
+        oldValue: null,
+        newValue: { summary: 'Flagged AA-3-00003 departing Ambo without approval', stationId: orStations.ambo.id },
+        actorId: 'cron-worker',
+        actorRole: 'REGIONAL_MANAGER',
+        channel: 'Cron',
+        createdAt: new Date(now.getTime() - 26 * 60 * 60_000),
+      },
+      {
+        entityType: 'Trip',
+        entityId: orTrips['OR-3-00004'].id,
+        action: 'FLAGGED_UNAPPROVED',
+        oldValue: null,
+        newValue: { summary: 'System flagged departure', stationId: orStations.adama.id },
+        actorId: 'cron-worker',
+        actorRole: 'REGIONAL_MANAGER',
+        channel: 'Cron',
+        createdAt: new Date(now.getTime() - 72 * 60 * 60_000),
+      },
+      {
+        entityType: 'Trip',
+        entityId: orTrips['OR-3-00004'].id,
+        action: 'OVERSIGHT_ACTION',
+        oldValue: { status: 'Flagged' },
+        newValue: { summary: 'Manual gate slip APR-2026-0814 entered post-departure', stationId: orStations.adama.id },
+        actorId: sms.adama!.id,
+        actorRole: 'STATION_MANAGER',
+        channel: 'Web',
+        createdAt: new Date(now.getTime() - 71.5 * 60 * 60_000),
+      },
+      {
+        entityType: 'StationManager',
+        entityId: orSms.shashemene!.id,
+        action: 'LOGIN_EVENT',
+        oldValue: null,
+        newValue: { summary: 'Authenticated into Shashemene Station', stationId: orStations.shashemene.id },
+        actorId: orSms.shashemene!.id,
+        actorRole: 'STATION_MANAGER',
+        channel: 'Web',
+        createdAt: new Date(now.getTime() - 96 * 60 * 60_000),
+      },
+    ];
+    for (const a of orAudits) {
+      await db.orm.public.AuditLog.create(a as never);
+    }
+  }
+
   console.log('Full SAFAR seed completed cleanly across all 18 PostgreSQL tables.');
   console.log('  Credentials (password for all seeded accounts: SafarPass123):');
   console.log('    Developer:        lemi.dev@safar.gov.et (alt: dev@safar.local)');

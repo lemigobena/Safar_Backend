@@ -10,6 +10,7 @@ import type {
   ChangePinInput,
   DeveloperLoginInput,
   PhoneLoginInput,
+  RegionalLoginInput,
   StationLoginInput,
   UpdateLanguageInput,
 } from './auth.schema.js';
@@ -48,6 +49,49 @@ export interface SafeDeveloperView {
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface SafeRegionalManagerView {
+  userId: string;
+  name: string;
+  phone: string;
+  email: string;
+  roleId: string;
+  scopeLevel: 'REGIONAL';
+  jurisdictionId: string;
+  regionName: string;
+  regionShort: string;
+  preferredLang: LanguageCode;
+  status: 'Active' | 'Locked' | 'Deactivated';
+}
+
+export async function toSafeRegionalManager(rm: {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  preferredLang: LanguageCode;
+  isActive: boolean;
+  lockedUntil: Date | null;
+  regionId: string;
+}): Promise<SafeRegionalManagerView> {
+  const region = await db.orm.public.Region.where({ id: rm.regionId }).first();
+  const regionShort = region?.name ?? 'Region';
+  const regionName = regionShort.endsWith('Region') ? regionShort : `${regionShort} Region`;
+  const isLocked = rm.lockedUntil !== null && rm.lockedUntil.getTime() > Date.now();
+  return {
+    userId: rm.id,
+    name: rm.name,
+    phone: rm.phone,
+    email: rm.email,
+    roleId: 'role-regional-manager',
+    scopeLevel: 'REGIONAL',
+    jurisdictionId: rm.regionId,
+    regionName,
+    regionShort,
+    preferredLang: rm.preferredLang,
+    status: !rm.isActive ? 'Deactivated' : isLocked ? 'Locked' : 'Active',
+  };
 }
 
 interface AuthAccountRecord {
@@ -139,8 +183,8 @@ const DUMMY_PASSWORD_HASH =
 
 async function verifyAccountWithLockout<T extends AuthAccountRecord>(params: {
   account: T | null;
-  role: 'DRIVER' | 'PASSENGER' | 'DEVELOPER';
-  entityType: 'Driver' | 'Passenger' | 'Developer';
+  role: 'DRIVER' | 'PASSENGER' | 'DEVELOPER' | 'REGIONAL_MANAGER';
+  entityType: 'Driver' | 'Passenger' | 'Developer' | 'RegionalManager';
   password: string;
   channel: string;
   invalidMessage: string;
@@ -356,6 +400,50 @@ export async function loginDeveloper(input: DeveloperLoginInput) {
   };
 }
 
+export async function loginRegionalManager(input: RegionalLoginInput) {
+  const trimmed = input.identifier.trim();
+  const rm = trimmed.includes('@')
+    ? await db.orm.public.RegionalManager.where({ email: trimmed.toLowerCase() }).first()
+    : await db.orm.public.RegionalManager.where({ phone: trimmed }).first();
+
+  const verified = await verifyAccountWithLockout({
+    account: rm,
+    role: 'REGIONAL_MANAGER',
+    entityType: 'RegionalManager',
+    password: input.password,
+    channel: input.channel,
+    invalidMessage: 'Invalid email/phone or password',
+    loginAuditExtra: rm ? { email: rm.email, regionId: rm.regionId } : undefined,
+    updateAttemptState: async (id, patch) => {
+      await db.orm.public.RegionalManager.where({ id }).update(patch);
+    },
+  });
+
+  const token = signAccessToken({
+    sub: verified.id,
+    role: 'REGIONAL_MANAGER',
+    phone: verified.phone,
+    email: verified.email,
+    regionId: verified.regionId,
+    preferredLang: verified.preferredLang,
+    name: verified.name,
+  });
+
+  return {
+    token,
+    role: 'REGIONAL_MANAGER' as const,
+    user: await toSafeRegionalManager(verified),
+  };
+}
+
+export async function getAuthenticatedRegionalManagerProfile(userId: string) {
+  const rm = await db.orm.public.RegionalManager.where({ id: userId }).first();
+  if (!rm) {
+    throw Errors.notFound('REGIONAL_MANAGER_NOT_FOUND', 'Regional manager account not found');
+  }
+  return toSafeRegionalManager(rm);
+}
+
 export async function loginByRole(input: PhoneLoginInput) {
   if (input.role === 'PASSENGER') {
     return loginPassenger(input);
@@ -463,6 +551,37 @@ export async function updateAuthenticatedLanguage(
         ...existing,
         preferredLang: input.preferredLang,
         updatedAt: now,
+      }),
+    };
+  }
+
+  if (role === 'REGIONAL_MANAGER') {
+    const existing = await db.orm.public.RegionalManager.where({ id: userId }).first();
+    if (!existing) {
+      throw Errors.notFound('REGIONAL_MANAGER_NOT_FOUND', 'Regional manager account not found');
+    }
+
+    await db.orm.public.RegionalManager.where({ id: userId }).update({
+      preferredLang: input.preferredLang,
+      updatedAt: now,
+    });
+
+    await logAudit({
+      entityType: 'RegionalManager',
+      entityId: userId,
+      action: 'REGIONAL_MANAGER_LANGUAGE_UPDATED',
+      oldValue: { preferredLang: existing.preferredLang },
+      newValue: { preferredLang: input.preferredLang },
+      actorId: userId,
+      actorRole: 'REGIONAL_MANAGER',
+      channel: input.channel,
+    });
+
+    return {
+      role: 'REGIONAL_MANAGER' as const,
+      user: await toSafeRegionalManager({
+        ...existing,
+        preferredLang: input.preferredLang,
       }),
     };
   }
